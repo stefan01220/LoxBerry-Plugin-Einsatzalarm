@@ -1,0 +1,443 @@
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.join(ROOT, "bin"), os.path.join(ROOT, "tests")]
+
+from ea import client, commands, service as service_module, template  # noqa: E402
+from ea.classify import classify  # noqa: E402
+from ea.config import DEFAULTS, ConfigError, Paths, normalize_phone, read_json, validate, write_json  # noqa: E402
+from ea.publisher import Publisher, broker  # noqa: E402
+from ea.engine import parse_date  # noqa: E402
+from fake_api import FakeApi, alarm  # noqa: E402
+
+MAX = {"name": "Max", "phone": "0664 5550123"}
+ANNA = {"name": "Anna", "phone": "+43 664 5550124"}
+
+
+class FakePublisher:
+    def __init__(self):
+        self.values, self.connected, self.sent, self.pulses, self.removed = {}, True, [], [], []
+
+    def sync(self):
+        pass
+
+    def set(self, name, value):
+        if self.values.get(name) != value:
+            self.values[name] = value
+            self.sent.append((name, value))
+
+    def pulse(self, name, value):
+        self.pulses.append(value)
+
+    def remove(self, name):
+        self.values.pop(name, None)
+        self.removed.append(name)
+
+
+class Texts(unittest.TestCase):
+    def kind(self, text):
+        return classify(text, DEFAULTS["kinds"])[0]
+
+    def test_kinds(self):
+        for text, kind in [
+            ("B3 Wohnhausbrand", 2), ("wohnhausbrand", 2), ("T2 Verkehrsunfall Brandgasse 3", 3),
+            ("Verkehrsunfall, Brandstraße 1", 3), ("S1 Gasgeruch", 4), ("Gas ausgetreten", 4),
+            ("Tierrettung Schulgasse 3", 1), ("Tierrettung", 1), ("", 1), ("AB12 Kennzeichen", 1),
+            ("TÜRÖFFNUNG", 3), ("Tueroeffnung", 3)]:
+            self.assertEqual(self.kind(text), kind, text)
+
+    def test_drill_only_as_word_at_start(self):
+        for text in ("Probealarm", "  *** PROBEALARM ***", "Übung: Brand im Rüsthaus", "Uebung Brand", "Test"):
+            self.assertEqual(self.kind(text), 5, text)
+        for text in ("Brand in der Protestgasse", "Brand, keine Übung!", "Übungsplatz Brand", "Testarossa Brand"):
+            self.assertEqual(self.kind(text), 2, text)
+
+    def test_phone(self):
+        for text in ("+43 (0)664 5550123", "0043 664/5550123", "0664 5550123", "+436645550123", "436645550123"):
+            self.assertEqual(normalize_phone(text), "436645550123", text)
+        self.assertEqual(normalize_phone("+49 171 5550123"), "491715550123")
+
+    def test_date(self):
+        self.assertEqual(parse_date("2016-01-01T17:30:21.345Z"), 1451669421)
+        self.assertEqual(parse_date("2016-01-01T18:30:21+01:00"), 1451669421)
+        self.assertIsNone(parse_date("gestern"))
+
+
+class Settings(unittest.TestCase):
+    def test_ids_stay_and_are_unique(self):
+        first = validate({"persons": [{"name": "Jörg Groß", "phone": "06645550001"}]})
+        self.assertEqual(first["persons"][0]["id"], "joerg_gross")
+        first["persons"][0]["name"] = "Papa"
+        first["persons"].insert(0, {"name": "Joerg Gross", "phone": "06645550002"})
+        self.assertEqual([p["id"] for p in validate(first)["persons"]], ["joerg_gross_2", "joerg_gross"])
+
+    def test_reserved_and_strange_names(self):
+        result = validate({"persons": [{"name": "Status", "phone": "06645550001"}, {"name": "李", "phone": "06645550002"}]})
+        self.assertEqual([p["id"] for p in result["persons"]], ["status_2", "person"])
+
+    def test_errors(self):
+        for raw, code in [({"persons": [{"name": "", "phone": "06645550001"}]}, "ERR_NAME"),
+                          ({"persons": [{"name": "A", "phone": "12"}]}, "ERR_PHONE"),
+                          ({"persons": [MAX, dict(ANNA, phone="+436645550123")]}, "ERR_PHONE_TWICE"),
+                          ({"reset_minutes": 0}, "ERR_RESET"), ({"reset_minutes": "x"}, "ERR_RESET"),
+                          ([], "ERR_CONFIG"), ({"persons": [dict(MAX, id="../x")]}, "ERR_CONFIG")]:
+            with self.assertRaises(ConfigError) as caught:
+                validate(raw)
+            self.assertEqual(str(caught.exception), code)
+
+    def test_broker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "general.json")
+            write_json(path, {"Mqtt": {"Brokerhost": "h", "Brokerport": "1", "Uselocalbroker": "0",
+                                       "TlsExternalEnabled": "true", "TlsExternalValidatecert": "1"}})
+            self.assertEqual((broker(path)["tls"], broker(path)["verify"]), (True, True))
+            self.assertFalse(broker(os.path.join(folder, "fehlt"))["tls"])
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        folders = [os.path.join(self.temp.name, n) for n in ("config", "data", "log", "run", "system")]
+        self.paths = Paths(*folders)
+        self.api = FakeApi()
+        self.addCleanup(self.api.close)
+        os.environ["EA_TEST_API"] = self.api.url
+        self.addCleanup(os.environ.pop, "EA_TEST_API")
+        self.time = time.time()
+
+    def call(self, name, **data):
+        return commands.run(name, data, self.paths)
+
+    def login(self):
+        result = self.call("login", customer="123456", username="smarthome", password="geheim")
+        self.assertTrue(result["ok"], result)
+
+    def ready(self, *persons, **more):
+        self.assertTrue(self.call("save", config=dict(persons=list(persons or [MAX]), **more))["ok"])
+        self.login()
+        return self.start()
+
+    def start(self):
+        self.pub = FakePublisher()
+        self.pauses = []
+
+        def pause(seconds):
+            self.pauses.append((seconds, dict(self.pub.values)))
+        self.service = service_module.Service(self.paths, self.pub, now=lambda: self.time, sleep=pause)
+        self.service.tick()
+        return self.service
+
+    def step(self, seconds=10):
+        self.time += seconds
+        self.service.tick()
+
+    def value(self, name):
+        return self.pub.values.get(name)
+
+
+class Alarms(Base):
+    def test_alarm_text_arrives_before_alarm_and_resets(self):
+        self.ready(MAX, ANNA)
+        self.assertEqual(self.value("max/alarm"), "0")
+        self.api.alarms = [alarm("a", self.time)]
+        self.pub.sent.clear()
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "1")
+        self.assertEqual(self.value("anna/alarm"), "0")
+        self.assertEqual(self.value("einsatz/art"), "2")
+        self.assertEqual(self.value("einsatz/adresse"), "Hauptstraße 12")
+        self.assertEqual(self.value("einsatz/feuerwehr"), "FF Musterhausen")
+        self.assertEqual(self.pub.sent[-1], ("max/alarm", "1"))
+        self.step(59 * 60)
+        self.assertEqual(self.value("max/alarm"), "1")
+        self.step(70)
+        self.assertEqual((self.value("max/alarm"), self.value("einsatz/art"), self.value("einsatz/text")), ("0", "0", "-"))
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_only_changes_are_sent(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.pub.sent.clear()
+        for _ in range(5):
+            self.step()
+        self.assertEqual(self.pub.sent, [])
+
+    def test_foreign_alarm_is_ignored_and_not_stored(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time, phones=("+436645559999",))]
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "0")
+        self.assertEqual(self.value("einsatz/text"), "-")
+
+    def test_old_alarm_at_start(self):
+        self.api.alarms = [alarm("alt", self.time - 11 * 60)]
+        self.ready()
+        self.assertEqual(self.value("max/alarm"), "0")
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_young_alarm_at_start(self):
+        self.api.alarms = [alarm("neu", self.time - 9 * 60)]
+        self.ready()
+        self.assertEqual(self.value("max/alarm"), "1")
+
+    def test_restart_keeps_alarm_without_new_trigger(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.time += 20 * 60
+        self.start()
+        self.assertEqual(self.value("max/alarm"), "1")
+        self.assertEqual(self.pauses, [])
+        self.step(41 * 60)
+        self.assertEqual(self.value("max/alarm"), "0")
+        self.start()
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_second_alarm_gives_new_edge(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.api.alarms.append(alarm("b", self.time + 10, text="T1 Unfall"))
+        self.step()
+        self.assertEqual([p[1]["max/alarm"] for p in self.pauses], ["0"])
+        self.assertEqual((self.value("max/alarm"), self.value("einsatz/art")), ("1", "3"))
+        self.assertEqual(self.pub.sent[-1], ("max/alarm", "1"))
+
+    def test_second_person_alerted_later(self):
+        self.ready(MAX, ANNA)
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.api.alarms = [alarm("a", self.time - 10, phones=("+436645550123", "+436645550124"))]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("anna/alarm"), self.pauses), ("1", "1", []))
+
+    def test_answer(self):
+        self.ready()
+        when = self.time
+        for answer, value in (("pending", "0"), ("yes", "1"), ("no", "2"), ("uknown", "0")):
+            self.api.alarms = [alarm("a", when, answer=answer)]
+            self.step()
+            self.assertEqual(self.value("max/antwort"), value)
+
+    def test_drill_text_is_off_by_default(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time, text="Probealarm")]
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_new_person_does_not_trigger_old_alarm(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time, phones=("+436645550124",))]
+        self.step()
+        self.time += 20 * 60
+        self.call("save", config={"persons": [MAX, ANNA]})
+        self.step()
+        self.assertEqual(self.value("anna/alarm"), "0")
+
+    def test_very_old_alarm_reappearing_while_running(self):
+        self.ready()
+        self.api.alarms = [alarm("uralt", self.time - 30 * 86400)]
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_broken_alarm_does_not_block_others(self):
+        self.ready()
+        self.api.alarms = [None, {"alarmId": "x", "recipients": 5}, {}, alarm("a", self.time)]
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "1")
+
+    def test_alarm_without_address_and_long_text(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time, text="Brand\n" + "ä" * 500, address=None)]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("einsatz/adresse")), ("1", "-"))
+        self.assertEqual(len(self.value("einsatz/text")), 150)
+
+    def test_removed_person_is_cleaned_even_after_restart(self):
+        self.ready(MAX, ANNA)
+        config = self.call("config")["config"]
+        config["persons"].pop()
+        self.call("save", config=config)
+        self.start()
+        self.assertEqual(self.pub.removed, ["anna/alarm", "anna/antwort"])
+
+
+class Faults(Base):
+    def test_outage(self):
+        self.ready()
+        self.assertEqual(self.value("status/verbunden"), "1")
+        self.api.mode = "drop"
+        self.step()
+        self.assertEqual(self.value("status/verbunden"), "1")  # ein Aussetzer ist noch keine Störung
+        self.step(60)
+        self.assertEqual(self.value("status/verbunden"), "0")
+        self.api.mode = "ok"
+        self.api.alarms = [alarm("a", self.time - 15 * 60)]
+        self.step()
+        self.assertEqual((self.value("status/verbunden"), self.value("max/alarm")), ("1", "1"))
+
+    def test_bad_answers_do_not_end_alarm(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        for mode in ("garbage", "redirect", "500", "403"):
+            self.api.mode = mode
+            self.step(70)
+            self.assertEqual(self.value("max/alarm"), "1", mode)
+            self.assertNotEqual(self.service.error, "", mode)
+
+    def test_server_asks_to_slow_down(self):
+        self.ready()
+        self.api.mode = "429"
+        self.step()
+        count = len(self.api.requests)
+        self.step(110)
+        self.assertEqual(len(self.api.requests), count)
+        self.step(20)
+        self.assertEqual(len(self.api.requests), count + 1)
+
+    def test_session_end_and_new_login(self):
+        self.ready()
+        self.api.session = "anderer"
+        self.step()
+        self.assertEqual((self.value("status/verbunden"), self.service.error), ("0", "SESSION_ENDED"))
+        count = len(self.api.requests)
+        self.step()
+        self.assertEqual(len(self.api.requests), count)
+        self.login()
+        self.step()
+        self.assertEqual(self.value("status/verbunden"), "1")
+
+    def test_heartbeat_once_a_minute_also_without_session(self):
+        self.start()
+        for _ in range(12):
+            self.step(10)
+        self.assertEqual(self.pub.pulses, ["1", "2", "3"])
+        self.assertEqual(self.value("status/verbunden"), "0")
+
+    def test_nothing_private_in_log_and_files(self):
+        with self.assertLogs("einsatzalarm", "INFO") as logs:
+            self.ready()
+            self.api.alarms = [alarm("a", self.time, phones=("+436645550123", "+436645559999"))]
+            self.step()
+            self.api.mode = "500"
+            self.step()
+            self.api.mode, self.api.session = "ok", "x"
+            self.step(130)
+        text = "\n".join(logs.output)
+        stored = ""
+        for path in (self.paths.state, self.paths.status):
+            with open(path, encoding="utf-8") as handle:
+                stored += handle.read()
+        for secret in ("sitzung-", "geheim", "Geheim Name", "5559999"):
+            self.assertNotIn(secret, text + stored)
+        for private in ("5550123", "Wohnhausbrand", "Max"):
+            self.assertNotIn(private, text)
+        with open(self.paths.session, encoding="utf-8") as handle:
+            self.assertNotIn("geheim", handle.read())
+        if os.name == "posix":
+            self.assertEqual(os.stat(self.paths.session).st_mode & 0o777, 0o600)
+
+    def test_only_reading_paths_are_used(self):
+        self.ready()
+        self.step()
+        self.assertTrue(all(p.startswith("/api/alarm/v1/dashboard/") for p in self.api.requests))
+
+
+class Commands(Base):
+    def test_login_errors(self):
+        call = lambda **k: self.call("login", **dict(dict(customer="123456", username="u", password="falsch"), **k))["error"]
+        self.assertEqual(call(), "API_INVALID_CREDENTIALS")
+        self.assertEqual(call(customer="abc"), "ERR_CUSTOMER")
+        self.assertEqual(call(password=""), "ERR_LOGIN_EMPTY")
+        self.api.mode = "500"
+        self.assertEqual(call(), "API_HTTP")
+        self.assertIsNone(read_json(self.paths.session))
+
+    def test_drill_and_real_alarm(self):
+        self.ready(MAX, ANNA)
+        requests = len(self.api.requests)
+        self.assertTrue(self.call("drill", kind=2, text="Test")["ok"])
+        self.step(1)
+        self.assertEqual((self.value("max/alarm"), self.value("anna/alarm"), self.value("einsatz/probe")), ("1", "1", "1"))
+        self.assertEqual(len(self.api.requests), requests)
+        self.api.alarms = [alarm("a", self.time, text="T1 Unfall")]
+        self.step()
+        self.assertEqual((self.value("einsatz/probe"), self.value("einsatz/art")), ("0", "3"))
+        self.assertEqual(len(self.pauses), 1)
+        self.call("drill", stop=True)
+        self.step(1)
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_drill_ends_alone(self):
+        self.ready()
+        self.call("drill", kind=2)
+        self.step(1)
+        self.step(301)
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_drill_without_person(self):
+        self.assertEqual(self.call("drill", kind=2)["error"], "ERR_NO_PERSON")
+        self.assertEqual(self.call("drill", kind=9)["error"], "ERR_CONFIG")
+
+    def test_unknown_command(self):
+        self.assertFalse(self.call("rm")["ok"])
+
+    def test_config_never_returns_session(self):
+        self.login()
+        result = self.call("config")
+        self.assertTrue(result["logged_in"])
+        self.assertNotIn("sitzung", json.dumps(result))
+
+    def test_template(self):
+        self.call("save", config={"persons": [{"name": 'Max "M" <&>', "phone": "06645550123"}]})
+        result = self.call("loxone", lang="de")
+        root = ET.fromstring(result["xml"].encode())
+        self.assertEqual(root.get("Port"), "11883")
+        first = root[0]
+        self.assertEqual(first.get("Title"), 'Max "M" <&> Alarm')
+        self.assertEqual(first.get("Check"), r"MQTT:\ieinsatzalarm/max_m/alarm=\i\v")
+        self.assertEqual(result["inputs"][0]["name"], "einsatzalarm_max_m_alarm")
+
+    def test_template_covers_every_value(self):
+        self.ready()
+        topics = {t[1] for t in template.inputs(self.service.config, "de")}
+        sent = {"einsatzalarm/" + n for n in self.pub.values} | {"einsatzalarm/status/lebenszeichen"}
+        self.assertEqual(topics, sent)
+
+    def test_real_address_cannot_be_redirected(self):
+        os.environ["EA_TEST_API"] = "http://127.0.0.1.example.org:80"
+        self.assertEqual(client._base(), client.BASE)
+
+
+class MqttClient(unittest.TestCase):
+    def test_changes_and_resync(self):
+        class Client:
+            def __init__(self):
+                self.out = []
+
+            def __getattr__(self, name):
+                return lambda *a, **k: self.out.append(a[:2]) if name == "publish" else None
+        raw = Client()
+        pub = Publisher({"host": "h", "port": 1, "user": "", "password": "", "tls": False}, client=raw)
+        pub.set("a", "1")
+        self.assertEqual(raw.out, [])
+        pub._on_connect(raw, None, {}, 0)
+        pub.sync()
+        pub.set("a", "1")
+        pub.sync()
+        self.assertEqual(raw.out, [("einsatzalarm/a", "1")])
+
+
+if __name__ == "__main__":
+    unittest.main()
