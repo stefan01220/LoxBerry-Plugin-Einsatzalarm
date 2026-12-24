@@ -32,6 +32,9 @@ class FakePublisher:
             self.values[name] = value
             self.sent.append((name, value))
 
+    def watch(self, topics, receive):
+        self.topics, self.receive = topics, receive
+
     def pulse(self, name, value):
         self.pulses.append(value)
 
@@ -106,6 +109,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         folders = [os.path.join(self.temp.name, n) for n in ("config", "data", "log", "run", "system")]
         self.paths = Paths(*folders)
+        self.paths.finder = os.path.join(self.temp.name, "finder.json")
         self.api = FakeApi()
         self.addCleanup(self.api.close)
         os.environ["EA_TEST_API"] = self.api.url
@@ -113,7 +117,10 @@ class Base(unittest.TestCase):
         self.time = time.time()
 
     def call(self, name, **data):
-        return commands.run(name, data, self.paths)
+        result = commands.run(name, data, self.paths)
+        if name == "drill" and result["ok"] and not data.get("stop"):
+            write_json(self.paths.drill, dict(read_json(self.paths.drill), t=self.time))  # Testuhr
+        return result
 
     def login(self):
         result = self.call("login", customer="123456", username="smarthome", password="geheim")
@@ -269,7 +276,120 @@ class Alarms(Base):
         config["persons"].pop()
         self.call("save", config=config)
         self.start()
-        self.assertEqual(self.pub.removed, ["anna/alarm", "anna/antwort"])
+        self.assertEqual(self.pub.removed, ["anna/alarm", "anna/antwort", "anna/alarm_unterwegs"])
+
+
+HOME = dict(MAX, presence={"topic": "UniFi/presence", "path": ["groups", "Max", "anyone"]})
+
+
+class AtHome(Base):
+    def home(self, state):
+        self.pub.receive("UniFi/presence", json.dumps({"anyone": True, "groups": {"Max": {"anyone": state}}}))
+
+    def alert(self, key="a"):
+        self.api.alarms = [alarm(key, self.time)]
+        self.step()
+        return self.value("max/alarm"), self.value("max/alarm_unterwegs"), self.value("einsatz/art")
+
+    def test_home_away_unknown(self):
+        self.ready(HOME)
+        self.assertEqual(self.pub.topics, ["UniFi/presence"])
+        self.home(False)
+        self.step()
+        self.assertEqual(self.alert(), ("0", "1", "0"))
+        self.home(True)  # kommt während des Einsatzes heim: das Haus bleibt ruhig
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "0")
+        self.assertEqual(self.alert("b"), ("1", "1", "2"))
+
+    def test_unknown_presence_alerts(self):
+        self.ready(HOME)
+        self.assertEqual(self.alert(), ("1", "0", "2"))
+        self.pub.receive("UniFi/presence", "kaputt")
+        self.step()
+        self.assertEqual(self.alert("b")[0], "1")
+
+    def test_short_dropout_counts_as_home(self):
+        self.ready(HOME)
+        self.home(True)
+        self.step()
+        self.home(False)
+        self.step(9 * 60)
+        self.assertEqual(self.alert()[0], "1")
+        self.step(3700)
+        self.assertEqual(self.alert("b"), ("0", "1", "0"))
+
+    def test_last_state_from_finder_after_restart(self):
+        write_json(self.paths.finder, {"incoming": {"UniFi/presence": {"p": '{"groups":{"Max":{"anyone":false}}}', "t": 1}}})
+        self.ready(HOME)
+        self.assertEqual(self.alert()[0], "0")
+
+    def test_person_without_presence_is_unaffected(self):
+        self.ready(HOME, ANNA)
+        self.home(False)
+        self.step()
+        self.api.alarms = [alarm("a", self.time, phones=("+436645550123", "+436645550124"))]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("anna/alarm")), ("0", "1"))
+
+    def test_drill_works_while_away(self):
+        self.ready(HOME)
+        self.home(False)
+        self.step()
+        self.call("drill", kind=2)
+        self.step(1)
+        self.assertEqual(self.value("max/alarm"), "1")
+
+    def test_candidates(self):
+        write_json(self.paths.finder, {"incoming": {
+            "UniFi/presence": {"p": '{"anyone":true,"count":2,"groups":{"Max":{"anyone":true,"count":7}}}'},
+            "UniFi/clients/Handy": {"p": '{"connected":false,"ip":"1.2.3.4"}'}, "ble/uhr/home": {"p": "1"},
+            "shelly/power": {"p": "1"}, "einsatzalarm/x/home": {"p": "1"}, "kaputt": None}})
+        found = [(c["topic"], c["path"], c["home"]) for c in self.call("presence")["candidates"]]
+        self.assertEqual(found, [("UniFi/presence", ["groups", "Max", "anyone"], True), ("UniFi/presence", ["anyone"], True),
+                                 ("UniFi/clients/Handy", ["connected"], False), ("ble/uhr/home", [], True)])
+
+    def test_invalid_source(self):
+        for source in ({"topic": "a/#"}, {"topic": ""}, "x", {"topic": "a", "path": "b"}):
+            self.assertEqual(self.call("save", config={"persons": [dict(MAX, presence=source)]})["error"], "ERR_PRESENCE")
+
+
+class Radio(Base):
+    def test_radio_follows_alarm(self):
+        self.ready(MAX, radio={"active": True, "minutes": 5})
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.assertEqual(self.value("einsatz/funk"), "1")
+        self.start()
+        self.assertEqual(self.value("einsatz/funk"), "1")
+        self.step(301)
+        self.assertEqual((self.value("einsatz/funk"), self.value("max/alarm")), ("0", "1"))
+
+    def test_radio_off_by_default_when_away_and_after_stop(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.assertEqual(self.value("einsatz/funk"), "0")
+        self.call("save", config={"persons": [HOME], "radio": {"active": True, "minutes": 5}})
+        self.step()
+        self.pub.receive("UniFi/presence", '{"groups":{"Max":{"anyone":false}}}')
+        self.step()
+        self.api.alarms = [alarm("b", self.time)]
+        self.step()
+        self.assertEqual(self.value("einsatz/funk"), "0")
+        self.call("drill", kind=2)
+        self.step(1)
+        self.assertEqual(self.value("einsatz/funk"), "1")
+        self.call("drill", stop=True)
+        self.step(1)
+        self.assertEqual(self.value("einsatz/funk"), "0")
+
+    def test_by_hand(self):
+        self.ready()
+        for on, value in ((True, "1"), (False, "0")):
+            self.call("radio", on=on)
+            self.step(1)
+            self.assertEqual((self.value("einsatz/funk"), self.value("max/alarm")), (value, "0"))
 
 
 class Faults(Base):

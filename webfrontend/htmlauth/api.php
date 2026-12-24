@@ -1,5 +1,6 @@
 <?php
-/* Reicht Anfragen der Oberfläche als JSON an einsatzalarm.py weiter. Keine eigene Logik. */
+/* Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
+ * Reicht Anfragen der Oberfläche als JSON an einsatzalarm.py weiter. Keine eigene Logik. */
 require_once "loxberry_system.php";
 
 header('Content-Type: application/json; charset=utf-8');
@@ -18,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_EINSATZALARM'] ??
 	ea_fail(403);
 }
 $command = $_GET['cmd'] ?? '';
-if (!is_string($command) || !in_array($command, ['config', 'status', 'save', 'classify', 'login', 'logout', 'drill', 'loxone'], true)) {
+if (!is_string($command) || !in_array($command, ['config', 'status', 'save', 'classify', 'login', 'logout', 'drill', 'loxone', 'radio', 'presence'], true)) {
 	ea_fail(400);
 }
 $body = file_get_contents('php://input', false, null, 0, 200000);

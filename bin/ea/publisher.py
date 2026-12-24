@@ -1,3 +1,4 @@
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Übergabe an den MQTT-Broker des LoxBerry. Das MQTT Gateway reicht an den Miniserver weiter."""
 import threading
 import time
@@ -28,6 +29,7 @@ class Publisher:
         self.values = {}
         self.connected = False
         self._resync = threading.Event()
+        self._topics, self._receive = [], None
         if client is None:
             import paho.mqtt.client as mqtt
             if hasattr(mqtt, "CallbackAPIVersion"):
@@ -37,6 +39,7 @@ class Publisher:
         self.client = client
         client.on_connect = self._on_connect
         client.on_disconnect = self._on_disconnect
+        client.on_message = self._on_message
         if settings["user"]:
             client.username_pw_set(settings["user"], settings["password"])
         if settings["tls"]:
@@ -57,7 +60,23 @@ class Publisher:
     def _on_connect(self, client, userdata, flags, rc, *rest):
         self.connected = rc == 0
         if rc == 0:
+            for topic in self._topics:
+                client.subscribe(topic, 1)
             self._resync.set()
+
+    def _on_message(self, client, userdata, message):
+        if self._receive:
+            self._receive(message.topic, message.payload.decode("utf-8", "replace"))
+
+    def watch(self, topics, receive):
+        """Fremde Werte mitlesen, zum Beispiel die Anwesenheit."""
+        self._receive = receive
+        old, self._topics = self._topics, list(topics)
+        if self.connected:
+            for topic in set(old) - set(topics):
+                self.client.unsubscribe(topic)
+            for topic in set(topics) - set(old):
+                self.client.subscribe(topic, 1)
 
     def _on_disconnect(self, *args):
         self.connected = False

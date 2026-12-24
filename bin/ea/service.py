@@ -1,3 +1,4 @@
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Dauerlauf: abfragen, auswerten, melden."""
 import json
 import logging
@@ -9,6 +10,7 @@ import time
 from . import client as api
 from .config import load, mtime, read_json, write_json
 from .engine import Engine
+from .presence import Presence
 from .publisher import Publisher, broker
 
 POLL = 10
@@ -28,6 +30,9 @@ class Service:
         state = read_json(paths.state, {}) or {}
         self.config = load(paths)
         self.engine = Engine(self.config, state)
+        self.presence = Presence(paths.finder)
+        self.home = {}
+        self._watch()
         self.known_persons = list(state.get("persons") or [])
         self.saved = None
         self.config_mark = mtime(paths.config)
@@ -42,6 +47,10 @@ class Service:
         self.language = self._language()
         self.running = True
 
+    def _watch(self):
+        self.presence.seed(self.config)
+        self.publisher.watch(self.presence.topics(self.config), self.presence.receive)
+
     def _language(self):
         base = (read_json(self.paths.general, {}) or {}).get("Base") or {}
         return "de" if str(base.get("Lang", "de")).lower().startswith("de") else "en"
@@ -52,6 +61,7 @@ class Service:
             self.config_mark = mark
             self.config = self.engine.config = load(self.paths)
             self.language = self._language()
+            self._watch()
             # Ein alter Einsatz soll nicht auslösen, nur weil jemand neu eingetragen wurde.
             self.first = True
             self.next_poll = 0
@@ -71,6 +81,10 @@ class Service:
         if not isinstance(request, dict):
             return set()
         os.unlink(self.paths.drill)
+        if "radio" in request:
+            self.engine.radio(bool(request["radio"]), now)
+            log.info("Funk von Hand %s", "eingeschaltet" if request["radio"] else "ausgeschaltet")
+            return set()
         if request.get("stop"):
             self.engine.finish()
             log.info("Alarm von Hand beendet")
@@ -102,7 +116,7 @@ class Service:
             log.info("Abfrage funktioniert wieder")
         self.error = ""
         self.last_ok = now
-        fired, broken = self.engine.process(data, now, self.first)
+        fired, broken = self.engine.process(data, now, self.first, self.home)
         self.first = False
         if broken:
             log.warning("%d Alarm(e) in der Antwort waren unlesbar", broken)
@@ -128,7 +142,7 @@ class Service:
             for pid in self.known_persons:
                 if pid not in current:
                     # Auch nach einem Neustart aufräumen, der Broker hebt die Werte auf.
-                    for name in (pid + "/alarm", pid + "/antwort"):
+                    for name in (pid + "/alarm", pid + "/antwort", pid + "/alarm_unterwegs"):
                         self.publisher.values.setdefault(name, "")
                         self.publisher.remove(name)
             self.known_persons = current
@@ -141,6 +155,7 @@ class Service:
     def tick(self):
         now = self.now()
         self._reload()
+        self.home = self.presence.states(self.config, now)
         fired = self._drill(now) | self._poll(now)
         now = self.now()
         self.engine.expire(now)
@@ -164,7 +179,8 @@ class Service:
         write_json(self.paths.status, {
             "updated": now, "online": self.online(now), "error": self.error, "last_ok": self.last_ok,
             "mqtt": self.publisher.connected, "department": self.engine.department,
-            "current": current, "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
+            "current": current, "away": self.engine.current_away(), "home": self.home,
+            "radio": bool(self.engine.radio_until), "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
 
     def run(self):
         while self.running:

@@ -1,3 +1,4 @@
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Entscheidet, wer alarmiert ist. Ohne Netz und ohne eigene Uhr, damit alles prüfbar ist."""
 import re
 from datetime import datetime, timezone
@@ -37,26 +38,38 @@ class Engine:
         self.active = [a for a in state.get("active", []) if isinstance(a, dict) and "until" in a]
         self.last = state.get("last") if isinstance(state.get("last"), dict) else None
         self.department = state.get("department") or ""
+        self.radio_until = state.get("radio_until") or 0
 
     def state(self):
-        return {"handled": self.handled, "active": self.active, "last": self.last, "department": self.department}
+        return {"handled": self.handled, "active": self.active, "last": self.last, "department": self.department,
+                "radio_until": self.radio_until}
 
-    def process(self, data, now, first):
+    def process(self, data, now, first, home=None):
         """Verarbeitet eine Antwort. Gibt (ausgelöste Personen, Zahl unlesbarer Alarme) zurück."""
         self.department = clean(data.get("customerName"), 60) or self.department
         fired, broken, present = set(), 0, set()
         for alarm in data.get("alarms") or []:
             try:
                 present.add(str(alarm["alarmId"]))
-                fired |= self._one(alarm, now, first)
+                fired |= self._one(alarm, now, first, home or {})
             except (KeyError, TypeError, AttributeError, ValueError):
                 broken += 1
         for key in list(self.handled):
             if key not in present and now - self.handled[key]["t"] > KEEP_HANDLED:
                 del self.handled[key]
+        if fired:
+            self._radio_on(now)
         return fired, broken
 
-    def _one(self, alarm, now, first):
+    def _radio_on(self, now):
+        if self.config["radio"]["active"]:
+            self.radio_until = now + self.config["radio"]["minutes"] * 60
+
+    def radio(self, on, now):
+        """Funk von Hand ein- oder ausschalten, auch ohne Alarm."""
+        self.radio_until = now + self.config["radio"]["minutes"] * 60 if on else 0
+
+    def _one(self, alarm, now, first, home):
         key = str(alarm["alarmId"])
         numbers = {}
         for person in alarm.get("recipients") or []:
@@ -70,9 +83,9 @@ class Engine:
 
         entry = next((a for a in self.active if a["id"] == key), None)
         if entry:
-            for pid in entry["persons"]:
-                if pid in mine:
-                    entry["persons"][pid] = mine[pid]
+            for group in (entry["persons"], entry.get("away", {})):
+                for pid in group:
+                    group[pid] = mine.get(pid, group[pid])
         known = self.handled.get(key, {}).get("p", [])
         new = [pid for pid in mine if pid not in known]
         if not new:
@@ -92,12 +105,16 @@ class Engine:
             self.last = info
         if now - when > limit or not self.config["kinds"][str(kind)]["active"]:
             return set()
-        if entry:
-            entry["persons"].update({pid: mine[pid] for pid in new})
-        else:
-            self.active.append(dict(info, id=key, drill=False, persons={pid: mine[pid] for pid in new},
-                                    until=now + self.config["reset_minutes"] * 60))
-        return set(new)
+        # Nur wer sicher weg ist, wird ausgenommen. Unbekannt zählt als zu Hause.
+        away = [pid for pid in new if home.get(pid) is False]
+        present = [pid for pid in new if pid not in away]
+        if not entry:
+            entry = dict(info, id=key, drill=False, persons={}, away={},
+                         until=now + self.config["reset_minutes"] * 60)
+            self.active.append(entry)
+        entry["persons"].update({pid: mine[pid] for pid in present})
+        entry.setdefault("away", {}).update({pid: mine[pid] for pid in away})
+        return set(present)
 
     def start_drill(self, kind, now, text, address=""):
         self.stop_drill()
@@ -105,6 +122,7 @@ class Engine:
         self.active.append({"id": "drill", "drill": True, "kind": kind, "text": clean(text, 150) or EMPTY,
                             "address": clean(address, 100) or EMPTY, "time": now,
                             "persons": {pid: 0 for pid in people}, "until": now + DRILL_SECONDS})
+        self._radio_on(now)
         return set(people)
 
     def stop_drill(self):
@@ -113,13 +131,20 @@ class Engine:
     def finish(self):
         """Laufende Alarme von Hand beenden."""
         self.active = []
+        self.radio_until = 0
 
     def expire(self, now):
         self.active = [a for a in self.active if a["until"] > now]
+        if self.radio_until <= now:
+            self.radio_until = 0
+
+    def current_away(self):
+        """Der neueste Alarm, bei dem jemand unterwegs war."""
+        return max((a for a in self.active if a.get("away")), key=lambda a: a["time"], default=None)
 
     def current(self):
-        """Der neueste Alarm, ein echter geht immer vor."""
-        return max(self.active, key=lambda a: (not a["drill"], a["time"]), default=None)
+        """Der neueste Alarm mit jemandem im Haus, ein echter geht immer vor."""
+        return max((a for a in self.active if a["persons"]), key=lambda a: (not a["drill"], a["time"]), default=None)
 
     def values(self, names):
         """Werte in Sendereihenfolge: erst die Beschreibung, dann der Alarm selbst."""
@@ -134,7 +159,10 @@ class Engine:
             ("einsatz/zeit", datetime.fromtimestamp(now["time"]).strftime("%d.%m.%Y %H:%M") if now else EMPTY),
             ("einsatz/probe", "1" if now and (now["drill"] or kind == KIND_DRILL) else "0"),
         ]
+        result.append(("einsatz/funk", "1" if self.radio_until else "0"))
         for person in self.config["persons"]:
+            away = any(person["active"] and person["id"] in a.get("away", {}) for a in self.active)
+            result.append((person["id"] + "/alarm_unterwegs", "1" if away else "0"))
             entries = [a for a in self.active if person["active"] and person["id"] in a["persons"]]
             newest = max(entries, key=lambda a: (not a["drill"], a["time"]), default=None)
             result.append((person["id"] + "/antwort", str(newest["persons"][person["id"]]) if newest else "0"))

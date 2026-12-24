@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Aufruf: einsatzalarm.py daemon | einsatzalarm.py <befehl>  (JSON über stdin)"""
 import json
 import os

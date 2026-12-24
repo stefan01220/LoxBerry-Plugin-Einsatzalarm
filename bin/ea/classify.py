@@ -1,3 +1,4 @@
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Einsatzart aus dem Alarmtext. Im Zweifel 'Sonstiger Einsatz', nie verschlucken."""
 import re
 

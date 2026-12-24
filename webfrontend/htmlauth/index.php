@@ -1,4 +1,5 @@
 <?php
+/* Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder */
 require_once "loxberry_system.php";
 require_once "loxberry_web.php";
 

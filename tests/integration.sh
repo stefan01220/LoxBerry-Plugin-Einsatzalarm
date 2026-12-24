@@ -22,6 +22,7 @@ import json
 p="$L/config/system/general.json";d=json.load(open(p));d["Mqtt"].update(Brokeruser="loxberry",Brokerpass="testkennwort");d["Base"]["Lang"]="de";json.dump(d,open(p,"w"))
 PY
 chown loxberry $L/config/system/general.json
+printf '{"incoming":{"UniFi/presence":{"p":"{\\"groups\\":{\\"Joerg\\":{\\"anyone\\":true}}}","t":1}}}' > /dev/shm/mqttfinder.json; chmod 644 /dev/shm/mqttfinder.json
 mosquitto_passwd -b -c /tmp/pw loxberry testkennwort; chmod 644 /tmp/pw
 printf 'listener 1883\npassword_file /tmp/pw\n' > /tmp/m.conf; mosquitto -c /tmp/m.conf -d
 echo "LBHOMEDIR=$L" >> /etc/environment
@@ -48,13 +49,17 @@ grep -E 'Fatal error|Uncaught' /tmp/index.html && fail "PHP-Fehler"
 api() { curl -s -X POST -H 'X-Einsatzalarm: 1' -d "$2" "$U/api.php?cmd=$1"; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Einsatzalarm: 1' "$U/api.php?cmd=daemon")" = 400 ] || fail "Befehlsliste"
 api login '{"customer":"123456","username":"smarthome","password":"geheim"}' | grep -q '"ok": true' || fail "Anmeldung"
-api save '{"config":{"persons":[{"name":"Jörg","phone":"0664 5550123"}]}}' | grep -q joerg || fail "Speichern"
+api save '{"config":{"persons":[{"name":"Jörg","phone":"0664 5550123","presence":{"topic":"UniFi/presence","path":["groups","Joerg","anyone"]}}],"away_minutes":0,"radio":{"active":true,"minutes":10}}}' | grep -q joerg || fail "Speichern"
 [ "$(stat -c %a:%U $L/data/plugins/$P/session.json)" = 600:loxberry ] || fail "Rechte der Sitzung"
 sub() { mosquitto_sub -u loxberry -P testkennwort -t "einsatzalarm/$1" -C 1 -W 5 || true; }
 waitfor() { for _ in $(seq 1 40); do [ "$(sub "$1")" = "$2" ] && return 0; sleep .5; done; fail "$1 ist nicht $2"; }
 waitfor status/verbunden 1; waitfor joerg/alarm 0
+api presence '{}' | grep -q '"Joerg"' || fail "Vorschläge"; api status '{}' | grep -q '"joerg": true' || fail "Anwesenheit aus dem Finder"
+W() { mosquitto_pub -u loxberry -P testkennwort -t UniFi/presence -m "{\"groups\":{\"Joerg\":{\"anyone\":$1}}}"; sleep 2; }
+W false; api status '{}' | grep -q '"joerg": false' || fail "Abwesenheit über MQTT"
+W true; api status '{}' | grep -q '"joerg": true' || fail "Anwesenheit über MQTT"
 mosquitto_sub -v -u loxberry -P testkennwort -t 'einsatzalarm/#' -R > /tmp/seq & touch /tmp/alarm
-waitfor joerg/alarm 1; waitfor einsatz/art 2; sleep 1; echo "Reihenfolge:"; cat /tmp/seq
+waitfor joerg/alarm 1; waitfor einsatz/art 2; waitfor einsatz/funk 1; waitfor joerg/alarm_unterwegs 0; sleep 1; echo "Reihenfolge:"; cat /tmp/seq
 [ "$(grep -v lebenszeichen /tmp/seq | tail -1)" = "einsatzalarm/joerg/alarm 1" ] || fail "Alarm kommt nicht zuletzt"
 api status '{}' | grep -q '"running": true' || fail "Status"
 pkill -9 -u loxberry -f "einsatzalarm.py daemon"; waitfor status/verbunden 0; echo "Absturz wird gemeldet"

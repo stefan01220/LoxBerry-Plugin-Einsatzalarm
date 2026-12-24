@@ -1,3 +1,4 @@
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Befehle der Oberfläche. Eingabe und Ausgabe sind JSON, das Kennwort kommt nur über stdin."""
 import os
 import re
@@ -5,6 +6,7 @@ import time
 
 from . import client as api
 from . import template
+from .presence import candidates
 from .classify import classify
 from .config import ConfigError, load, read_json, validate, write_json
 
@@ -67,17 +69,27 @@ def _drill(paths, data):
     return {}
 
 
+def _radio(paths, data):
+    write_json(paths.drill, {"radio": bool(data.get("on"))})
+    return {}
+
+
+def _presence(paths, data):
+    return {"candidates": candidates(paths.finder)}
+
+
 def _loxone(paths, data):
     language = "en" if data.get("lang") == "en" else "de"
     config = load(paths)
-    gateway = template.gateway(paths.gateway)
+    gateway = template.gateway(paths.gateway, paths.general)
     return {"gateway": gateway, "xml": template.build(config, language, gateway["port"]),
             "inputs": [{"title": t, "topic": n, "name": n.replace("/", "_"), "text": s}
                        for t, n, s in template.inputs(config, language)]}
 
 
 COMMANDS = {"config": _config, "status": _status, "save": _save, "classify": _classify, "login": _login,
-            "logout": _logout, "drill": _drill, "loxone": _loxone}
+            "logout": _logout, "drill": _drill, "loxone": _loxone,
+            "radio": _radio, "presence": _presence}
 
 
 def run(name, data, paths):

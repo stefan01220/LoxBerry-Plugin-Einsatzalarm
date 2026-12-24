@@ -15,6 +15,9 @@ os.environ["EA_TEST_API"] = api.url
 api.alarms = [alarm("alt", time.time() - 3 * 86400)]
 folder = tempfile.mkdtemp()
 paths = Paths(*[os.path.join(folder, n) for n in ("config", "data", "log", "run", "system")])
+paths.finder = os.path.join(folder, "finder.json")
+FINDER = {"UniFi/presence": {"p": '{"anyone":true,"groups":{"Max":{"anyone":true},"Anna":{"anyone":false}}}'}, "bluetooth/max/home": {"p": "1"}}
+commands.write_json(paths.finder, {"incoming": FINDER})
 threading.Thread(target=service_module.Service(paths, FakePublisher()).run, daemon=True).start()
 
 

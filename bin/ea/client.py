@@ -1,3 +1,4 @@
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Zugriff auf die Dashboard-Schnittstelle: anmelden und lesen, sonst nichts.
 
 Fehlertexte enthalten absichtlich nie die Adresse, denn darin steht die Sitzung."""

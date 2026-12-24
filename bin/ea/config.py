@@ -1,3 +1,4 @@
+# Einsatzalarm für BlaulichtSMS. © 2026 Stefan Regenfelder
 """Einstellungen: prüfen, laden, sicher schreiben."""
 import copy
 import json
@@ -11,6 +12,8 @@ KIND_NONE, KIND_OTHER, KIND_FIRE, KIND_TECH, KIND_HAZMAT, KIND_DRILL = range(6)
 DEFAULTS = {
     "persons": [],
     "reset_minutes": 60,
+    "away_minutes": 10,
+    "radio": {"active": False, "minutes": 10},
     "kinds": {
         "1": {"active": True, "words": []},
         "2": {"active": True, "words": ["B1", "B2", "B3", "B4", "Brand", "Rauch", "Feuer"]},
@@ -50,18 +53,40 @@ def slug(name):
 RESERVED = {"einsatz", "status"}
 
 
+def _number(value, low, high, error):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise ConfigError(error)
+    if not low <= number <= high:
+        raise ConfigError(error)
+    return number
+
+
+def _presence(value):
+    """Woran man erkennt, ob die Person zu Hause ist. None: jeder Alarm zählt."""
+    if not value:
+        return None
+    topic = value.get("topic") if isinstance(value, dict) else None
+    path = value.get("path", []) if isinstance(value, dict) else None
+    if not isinstance(topic, str) or not topic.strip() or len(topic) > 200 or re.search(r"[#+\x00-\x1f]", topic):
+        raise ConfigError("ERR_PRESENCE")
+    if not isinstance(path, list) or len(path) > 8 or not all(isinstance(x, str) and 0 < len(x) <= 100 for x in path):
+        raise ConfigError("ERR_PRESENCE")
+    return {"topic": topic.strip(), "path": path}
+
+
 def validate(raw):
     """Gibt vollständige, geprüfte Einstellungen zurück oder wirft ConfigError."""
     if not isinstance(raw, dict):
         raise ConfigError("ERR_CONFIG")
     result = copy.deepcopy(DEFAULTS)
-    try:
-        minutes = int(raw.get("reset_minutes", 60))
-    except (TypeError, ValueError):
-        raise ConfigError("ERR_RESET")
-    if not 5 <= minutes <= 720:
-        raise ConfigError("ERR_RESET")
-    result["reset_minutes"] = minutes
+    result["reset_minutes"] = _number(raw.get("reset_minutes", 60), 5, 720, "ERR_RESET")
+
+    result["away_minutes"] = _number(raw.get("away_minutes", 10), 0, 120, "ERR_AWAY")
+    radio = raw.get("radio") if isinstance(raw.get("radio"), dict) else {}
+    result["radio"] = {"active": bool(radio.get("active", False)),
+                       "minutes": _number(radio.get("minutes", 10), 1, 720, "ERR_RADIO")}
 
     persons = raw.get("persons", [])
     if not isinstance(persons, list) or len(persons) > 20:
@@ -96,7 +121,8 @@ def validate(raw):
                 count += 1
         ids.add(pid)
         result["persons"].append(
-            {"id": pid, "name": name, "phone": "+" + number, "active": bool(person.get("active", True))})
+            {"id": pid, "name": name, "phone": "+" + number, "active": bool(person.get("active", True)),
+             "presence": _presence(person.get("presence"))})
 
     kinds = raw.get("kinds", {})
     if not isinstance(kinds, dict):
@@ -162,6 +188,7 @@ class Paths:
         self.log = os.path.join(log, "einsatzalarm.log")
         self.status = os.path.join(run, "status.json")  # Arbeitsspeicher, schont die SD-Karte
         self.drill = os.path.join(run, "drill.json")
+        self.finder = "/dev/shm/mqttfinder.json"  # vom LoxBerry: zuletzt gesehene MQTT-Werte
         self.general = os.path.join(system, "general.json")
         self.gateway = os.path.join(system, "mqttgateway.json")
 
