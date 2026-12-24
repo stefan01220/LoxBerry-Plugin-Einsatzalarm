@@ -1,0 +1,3 @@
+#!/bin/bash
+/bin/bash "REPLACELBPBINDIR/service.sh" stop
+exit 0

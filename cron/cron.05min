@@ -1,0 +1,4 @@
+#!/bin/bash
+# Startet den Dienst neu, falls er nicht läuft.
+/bin/bash "REPLACELBPBINDIR/service.sh" start > /dev/null 2>&1
+exit 0

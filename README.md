@@ -1,0 +1,55 @@
+# Einsatzalarm für BlaulichtSMS (LoxBerry-Plugin)
+
+Wird Max von seiner Feuerwehr über BlaulichtSMS alarmiert, weiß es das Haus: Loxone bekommt Person, Einsatzart, Alarmtext und Adresse. Ob dann das Licht angeht, die Rollos hochfahren oder eine Durchsage kommt, legst du in Loxone fest.
+
+> **Komfortfunktion, kein Ersatz für SMS, Pager oder Sirene.** Kein Produkt von BlaulichtSMS.
+
+**Stand 0.1.0:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
+
+## Voraussetzungen
+- LoxBerry ab Version 3 mit eingerichtetem MQTT Gateway
+- Ein **eigener Einsatzmonitor** nur für dieses Plugin. Ihn legt der Administrator der Feuerwehr auf start.blaulichtsms.net an. BlaulichtSMS erlaubt je Einsatzmonitor nur eine Anmeldung. Mit dem Zugang aus dem Feuerwehrhaus würde der Bildschirm dort abgemeldet.
+- Die Zustimmung der Feuerwehr, denn die Alarme enthalten Daten anderer Mitglieder.
+
+## Einrichten
+1. **Zugang:** Kundennummer, Name und Kennwort des Einsatzmonitors eintragen und anmelden.
+2. **Personen:** Handynummer eintragen, auf der die Alarm-SMS ankommt.
+3. **Einsatzarten:** Stichwörter eurer Feuerwehr prüfen und mit einem eigenen Text ausprobieren.
+4. **Loxone:** Eingänge anlegen, dann einen Probealarm auslösen. Er geht nur an Loxone, nie an BlaulichtSMS.
+
+## Werte
+Alle Namen beginnen mit `einsatzalarm/`. In Loxone wird `/` zu `_`.
+
+| Name | Wert |
+|---|---|
+| `<person>/alarm` | 1 während eines Alarms, sonst 0 |
+| `<person>/antwort` | 0 offen, 1 kommt, 2 kommt nicht |
+| `einsatz/art` | 0 keiner, 1 Sonstiger, 2 Brand, 3 Technisch, 4 Schadstoff, 5 Probealarm |
+| `einsatz/art_name`, `text`, `adresse`, `feuerwehr`, `zeit` | Texte, ohne Einsatz `-` |
+| `einsatz/probe` | 1 bei einem Probealarm |
+| `status/verbunden` | 1, wenn Alarme empfangen werden können |
+| `status/lebenszeichen` | ändert sich jede Minute |
+
+Text und Adresse werden immer vor dem Alarm gesendet. Kommt während eines Alarms ein zweiter Einsatz, geht der Alarm für eine Sekunde auf 0 und wieder auf 1.
+
+## Wichtig in Loxone
+- **Störung melden:** Lass dich warnen, wenn das Lebenszeichen sechs Minuten ausbleibt oder `verbunden` auf 0 steht.
+- **Garagentor:** Nie allein durch den Alarm öffnen, nur bei Anwesenheit oder nach einer Bestätigung.
+- **MQTT Gateway begrenzen:** Leitet das Gateway sehr viele Werte weiter, kann der Miniserver den LoxBerry vorübergehend sperren (Fehler 429). Dann kommen auch Alarme nicht an. Gib im Gateway nur weiter, was du brauchst.
+
+## Verhalten
+- Abfrage alle 10 Sekunden. Bittet der Server um eine Pause, hält sich das Plugin daran.
+- Ohne passendes Stichwort kommt der Alarm als „Sonstiger Einsatz“.
+- Probealarme zählen nur, wenn das Wort am Textanfang steht. Sie sind anfangs ausgeschaltet.
+- Alarme, die beim Start älter als 10 Minuten sind, lösen nichts aus.
+
+## Datenschutz
+- Das Kennwort wird nur zum Anmelden benutzt und nicht gespeichert. Gespeichert wird die Sitzung, lesbar nur für den LoxBerry-Benutzer.
+- Namen und Nummern anderer Alarmierter werden sofort verworfen. Das Protokoll enthält keine Namen, Nummern oder Alarmtexte.
+- Das Plugin liest nur. Es kann keine Alarme auslösen.
+
+## Entwicklung
+```
+python tests/test_einsatzalarm.py
+python tests/dev_server.py
+```

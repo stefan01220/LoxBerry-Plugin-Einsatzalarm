@@ -43,7 +43,7 @@ class FakeApi:
                 elif outer.mode == "garbage":
                     self.reply(200, b"<html>Wartung</html>")
                 elif outer.mode == "redirect":
-                    self.reply(302, b"", [("Location", "http://127.0.0.1:1/x")])
+                    self.reply(302, b"", [("Location", "/umgeleitet")])
                 elif outer.mode in ("500", "429", "403"):
                     self.reply(int(outer.mode), b"", [("Retry-After", "120")])
                 else:

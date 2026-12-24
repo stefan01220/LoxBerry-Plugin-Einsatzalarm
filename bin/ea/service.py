@@ -164,7 +164,7 @@ class Service:
         write_json(self.paths.status, {
             "updated": now, "online": self.online(now), "error": self.error, "last_ok": self.last_ok,
             "mqtt": self.publisher.connected, "department": self.engine.department,
-            "current": current, "last": self.engine.last, "values": dict(self.publisher.values)})
+            "current": current, "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
 
     def run(self):
         while self.running:
@@ -184,7 +184,19 @@ def setup_log(paths):
     log.setLevel(logging.INFO)
 
 
+def single_instance(paths):
+    """Zwei Dienste gleichzeitig würden sich gegenseitig überschreiben."""
+    import fcntl
+    handle = open(os.path.join(os.path.dirname(paths.status), "dienst.lock"), "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit(0)
+    return handle
+
+
 def main(paths):
+    lock = single_instance(paths)  # noqa: F841, bleibt bis zum Ende offen
     setup_log(paths)
     ca_file = os.path.join(os.path.dirname(paths.general), "mqtt_external_ca.crt")
     service = Service(paths, Publisher(broker(paths.general), ca_file))

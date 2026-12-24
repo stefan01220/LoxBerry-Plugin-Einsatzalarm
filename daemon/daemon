@@ -1,0 +1,4 @@
+#!/bin/bash
+# LoxBerry führt das beim Systemstart als root aus.
+/bin/bash "REPLACELBPBINDIR/service.sh" start
+exit 0

@@ -295,6 +295,7 @@ class Faults(Base):
             self.step(70)
             self.assertEqual(self.value("max/alarm"), "1", mode)
             self.assertNotEqual(self.service.error, "", mode)
+        self.assertNotIn("/umgeleitet", self.api.requests)
 
     def test_server_asks_to_slow_down(self):
         self.ready()
