@@ -9,6 +9,7 @@ from .config import KIND_DRILL, KIND_NONE, normalize_phone
 START_MAX_AGE = 10 * 60
 KEEP_HANDLED = 48 * 3600
 DRILL_SECONDS = 5 * 60
+CLOCK_TOLERANCE = 60
 EMPTY = "-"  # Leerer Text würde den Wert im MQTT-Broker löschen
 ANSWERS = {"yes": 1, "no": 2}
 
@@ -48,10 +49,13 @@ class Engine:
         """Verarbeitet eine Antwort. Gibt (ausgelöste Personen, Zahl unlesbarer Alarme) zurück."""
         self.department = clean(data.get("customerName"), 60) or self.department
         fired, broken, present = set(), 0, set()
+        # Geht die Uhr des LoxBerry falsch, zählt für das Alter eines Alarms die Uhr des Servers.
+        server = data.get("serverTime")
+        ahead = now - server if server and abs(now - server) > CLOCK_TOLERANCE else 0
         for alarm in data.get("alarms") or []:
             try:
                 present.add(str(alarm["alarmId"]))
-                fired |= self._one(alarm, now, first, home or {})
+                fired |= self._one(alarm, now, first, home or {}, ahead)
             except (KeyError, TypeError, AttributeError, ValueError):
                 broken += 1
         for key in list(self.handled):
@@ -69,7 +73,7 @@ class Engine:
         """Funk von Hand ein- oder ausschalten, auch ohne Alarm."""
         self.radio_until = now + self.config["radio"]["minutes"] * 60 if on else 0
 
-    def _one(self, alarm, now, first, home):
+    def _one(self, alarm, now, first, home, ahead):
         key = str(alarm["alarmId"])
         numbers = {}
         for person in alarm.get("recipients") or []:
@@ -92,14 +96,14 @@ class Engine:
             return set()
 
         when = parse_date(alarm.get("alarmDate"))
-        when = now if when is None else min(when, now)
+        when = now if when is None else min(when + ahead, now)
         text = clean(alarm.get("alarmText"), 150)
         location = alarm.get("geolocation")
         address = clean(location.get("address"), 100) if isinstance(location, dict) else ""
         kind, _ = classify(text, self.config["kinds"])
         # Erst wenn alles lesbar war, gilt der Alarm als erledigt.
         self.handled[key] = {"t": when, "p": known + new}
-        limit = START_MAX_AGE if first else self.config["reset_minutes"] * 60
+        limit = START_MAX_AGE if first else max(START_MAX_AGE, self.config["reset_minutes"] * 60)
         info = {"kind": kind, "text": text or EMPTY, "address": address or EMPTY, "time": when}
         if not self.last or when >= self.last["time"]:
             self.last = info
@@ -132,6 +136,13 @@ class Engine:
         """Laufende Alarme von Hand beenden."""
         self.active = []
         self.radio_until = 0
+
+    def shift(self, seconds):
+        """Die Uhr wurde gestellt: laufende Alarme sollen so lange dauern wie vorgesehen."""
+        for alarm in self.active:
+            alarm["until"] += seconds
+        if self.radio_until:
+            self.radio_until += seconds
 
     def expire(self, now):
         self.active = [a for a in self.active if a["until"] > now]

@@ -1,6 +1,7 @@
 """Nachgestellte Dashboard-Schnittstelle nach der öffentlichen Dokumentation. Alle Daten erfunden."""
 import json
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -22,9 +23,13 @@ class FakeApi:
         self.session, self.count, self.alarms = None, 0, []
         self.mode = "ok"  # ok, 500, 429, garbage, redirect, drop
         self.requests = []
+        self.clock = time.time  # Uhr des Servers
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
+            def date_time_string(self, timestamp=None):
+                return super().date_time_string(outer.clock())
+
             def log_message(self, *args):
                 pass
 

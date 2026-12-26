@@ -29,6 +29,8 @@
 "FAULT_SERVICE": "Der Dienst läuft nicht. Er wird spätestens nach 5 Minuten neu gestartet.",
 "FAULT_SESSION": "BlaulichtSMS hat die Anmeldung beendet. Bitte unter „Zugang“ neu anmelden. Bis dahin kommen keine Alarme an.",
 "FAULT_API": "BlaulichtSMS ist gerade nicht erreichbar. Das Plugin versucht es weiter.",
+"FAULT_CONFIG_HEAD": "Einstellungen beschädigt",
+"FAULT_CONFIG": "Die Datei mit den Einstellungen ist nicht lesbar. Bitte Personen und Einsatzarten prüfen und neu speichern, sonst können Alarme fehlen.",
 "FAULT_MQTT": "Der MQTT-Broker des LoxBerry ist nicht erreichbar. Loxone bekommt keine Alarme.",
 "HOUSE": "Haus vor Flammen, bei Alarm gehen Licht und Garage auf",
 "PEOPLE_HEAD": "Wer soll das Haus wecken?",

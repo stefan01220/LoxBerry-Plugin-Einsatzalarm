@@ -115,6 +115,8 @@ class Base(unittest.TestCase):
         os.environ["EA_TEST_API"] = self.api.url
         self.addCleanup(os.environ.pop, "EA_TEST_API")
         self.time = time.time()
+        self.jump = 0  # um so viel wurde die Uhr des LoxBerry gestellt
+        self.api.clock = lambda: self.time - self.jump
 
     def call(self, name, **data):
         result = commands.run(name, data, self.paths)
@@ -137,13 +139,18 @@ class Base(unittest.TestCase):
 
         def pause(seconds):
             self.pauses.append((seconds, dict(self.pub.values)))
-        self.service = service_module.Service(self.paths, self.pub, now=lambda: self.time, sleep=pause)
+        self.service = service_module.Service(self.paths, self.pub, now=lambda: self.time, sleep=pause,
+                                              mono=lambda: self.time - self.jump)
         self.service.tick()
         return self.service
 
     def step(self, seconds=10):
         self.time += seconds
         self.service.tick()
+
+    def set_clock(self, seconds):
+        self.time += seconds
+        self.jump += seconds
 
     def value(self, name):
         return self.pub.values.get(name)
@@ -435,9 +442,115 @@ class Faults(Base):
         count = len(self.api.requests)
         self.step()
         self.assertEqual(len(self.api.requests), count)
+        self.step(300)  # nur selten nachfragen
+        self.assertEqual((len(self.api.requests), self.value("status/verbunden")), (count + 1, "0"))
         self.login()
         self.step()
         self.assertEqual(self.value("status/verbunden"), "1")
+
+    def test_single_wrong_401_heals(self):
+        self.ready()
+        session, self.api.session = self.api.session, "Störung"
+        self.step()
+        self.api.session = session
+        self.api.alarms = [alarm("a", self.time + 200)]
+        self.step(310)
+        self.assertEqual((self.value("status/verbunden"), self.value("max/alarm")), ("1", "1"))
+
+    def test_clock_set_back(self):
+        self.ready()
+        self.step()
+        self.set_clock(-3600)
+        self.step(1)
+        self.api.alarms = [alarm("a", self.api.clock())]
+        self.step()
+        self.assertEqual((self.value("status/verbunden"), self.value("max/alarm")), ("1", "1"))
+        beats = len(self.pub.pulses)
+        self.step(60)
+        self.assertEqual(len(self.pub.pulses), beats + 1)
+
+    def test_clock_set_forward_keeps_alarm(self):
+        self.ready(radio={"active": True, "minutes": 10})
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.set_clock(7200)
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("einsatz/funk")), ("1", "1"))
+        self.step(3600)
+        self.assertEqual((self.value("max/alarm"), self.value("einsatz/funk")), ("0", "0"))
+
+    def test_wrong_clock_of_the_loxberry(self):
+        for wrong in (7200, -7200, 40 * 86400):
+            with self.subTest(wrong):
+                self.set_clock(wrong)
+                self.api.alarms = [alarm("alt%d" % wrong, self.api.clock() - 3600)]
+                self.ready()
+                self.assertEqual(self.value("max/alarm"), "0")  # alter Alarm beim Start
+                self.api.alarms = [alarm("neu%d" % wrong, self.api.clock())]
+                self.step()
+                self.assertEqual(self.value("max/alarm"), "1")
+                self.service.engine.finish()
+                self.step()
+                self.set_clock(-self.jump)
+
+    def test_short_duration_and_outage(self):
+        self.ready(reset_minutes=5)
+        self.api.alarms = [alarm("a", self.time + 1)]
+        self.step(330)
+        self.assertEqual(self.value("max/alarm"), "1")
+
+    def test_damaged_settings_keep_alarming(self):
+        self.ready()
+        with open(self.paths.config, "w") as handle:
+            handle.write("{kaputt")
+        os.utime(self.paths.config, (1, 1))
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.assertEqual((self.value("status/verbunden"), self.value("max/alarm")), ("0", "1"))
+        self.assertEqual(self.call("status")["status"]["error"], "CONFIG")
+        self.start()  # nach einem Neustart sind sie weg, das darf nicht wie „alles gut“ aussehen
+        self.assertEqual((self.value("status/verbunden"), self.pub.removed), ("0", []))
+        self.call("save", config={"persons": [MAX]})
+        self.step()
+        self.assertEqual((self.value("status/verbunden"), self.service.error), ("1", ""))
+
+    def test_full_card_does_not_stop_alarms(self):
+        self.ready()
+        write, service_module.write_json = service_module.write_json, self.full_card
+        self.addCleanup(setattr, service_module, "write_json", write)
+        self.api.alarms = [alarm("a", self.time)]
+        with self.assertRaises(OSError):
+            self.step()
+        self.assertEqual(self.value("max/alarm"), "1")
+        self.assertEqual(self.status_written, 1)
+
+    status_written = 0
+
+    def full_card(self, path, data):
+        if path == self.paths.state:
+            raise OSError("voll")
+        self.status_written += 1
+
+    def test_broker_settings_changed(self):
+        def general(password):
+            write_json(self.paths.general, {"Mqtt": {"Brokeruser": "u", "Brokerpass": password}})
+            os.utime(self.paths.general, ns=(1, self.count))
+            self.count += 1
+        self.count = 1
+        general("alt")
+        self.ready()
+        self.service.broker_settings = broker(self.paths.general)
+        self.service.general_mark = 1
+        general("alt")
+        self.step()
+        self.assertTrue(self.service.running)
+        with open(self.paths.general, "w") as handle:
+            handle.write("{halb")
+        self.step()
+        self.assertTrue(self.service.running)
+        general("neu")
+        self.step()
+        self.assertEqual((self.service.running, self.service.restart), (False, True))
 
     def test_heartbeat_once_a_minute_also_without_session(self):
         self.start()

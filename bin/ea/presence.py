@@ -82,6 +82,9 @@ class Presence:
     def receive(self, topic, payload):
         self.payloads[topic] = payload
 
+    def shift(self, seconds):
+        self.last_home = {key: value + seconds for key, value in self.last_home.items()}
+
     def states(self, config, now):
         """Je Person True, False oder None (unbekannt). Ein kurzer WLAN-Aussetzer zählt nicht als weg."""
         result = {}

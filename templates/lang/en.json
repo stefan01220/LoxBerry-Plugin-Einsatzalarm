@@ -29,6 +29,8 @@
 "FAULT_SERVICE": "The service is not running. It is restarted within 5 minutes.",
 "FAULT_SESSION": "BlaulichtSMS ended the session. Please sign in again under “Account”. Until then no alarms arrive.",
 "FAULT_API": "BlaulichtSMS cannot be reached right now. The plugin keeps trying.",
+"FAULT_CONFIG_HEAD": "Settings damaged",
+"FAULT_CONFIG": "The settings file cannot be read. Please check persons and alarm types and save again, otherwise alarms may be missing.",
 "FAULT_MQTT": "The MQTT broker of the LoxBerry cannot be reached. Loxone receives no alarms.",
 "HOUSE": "House in front of flames, lights and garage open on an alarm",
 "PEOPLE_HEAD": "Who should wake the house?",

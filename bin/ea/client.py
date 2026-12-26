@@ -7,6 +7,7 @@ import os
 import socket
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from urllib.parse import quote
 
@@ -43,6 +44,7 @@ def _call(path, body=None):
     try:
         with urllib.request.build_opener(_NoRedirect).open(request, timeout=10) as answer:
             raw = answer.read(MAX_BYTES + 1)
+            date = answer.headers.get("Date")
     except urllib.error.HTTPError as error:
         status = error.code
         retry = error.headers.get("Retry-After", "") if error.headers else ""
@@ -60,7 +62,15 @@ def _call(path, body=None):
         raise ApiError("BAD_ANSWER") from None
     if not isinstance(data, dict):
         raise ApiError("BAD_ANSWER")
+    data["serverTime"] = _seconds(date)
     return data
+
+
+def _seconds(date):
+    try:
+        return parsedate_to_datetime(date).timestamp()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
 
 
 def login(customer, username, password):

@@ -104,6 +104,7 @@ function drawHero() {
     facts = a.drill ? t('DRILL_NOTE') : t('SINCE', when(a.time));
   } else if (!status.mqtt) { mode = 'fault'; title = t('FAULT'); line = t('FAULT_MQTT'); }
   else if (status.error === 'SESSION_ENDED') { mode = 'fault'; title = t('FAULT'); line = t('FAULT_SESSION'); }
+  else if (status.error === 'CONFIG') { mode = 'fault'; title = t('FAULT_CONFIG_HEAD'); line = t('FAULT_CONFIG'); }
   else if (!loggedIn) { title = t('SETUP'); line = t('SETUP_MSG'); }
   else if (!status.online && status.error) { mode = 'fault'; title = t('FAULT'); line = t('FAULT_API'); }
   else if (!people.length) { title = t('SETUP_PERSON'); line = t('SETUP_PERSON_MSG'); }
@@ -120,7 +121,7 @@ function drawHero() {
 function drawConnection() {
   const parts = [];
   if (loggedIn && status.online) parts.push(`<p class="done">${esc(t('CONN_OK', status.department || ''))}</p>`);
-  else parts.push(`<p>${esc(loggedIn && !status.error ? t('CONN_WAIT') : t(loggedIn && status.error !== 'SESSION_ENDED' ? 'FAULT_API' : 'CONN_NO'))}</p>`);
+  else parts.push(`<p>${esc(loggedIn && !status.error ? t('CONN_WAIT') : t(loggedIn && status.error !== 'SESSION_ENDED' ? status.error === 'CONFIG' ? 'FAULT_CONFIG' : 'FAULT_API' : 'CONN_NO'))}</p>`);
   if (status.last_ok) parts.push(`<p>${esc(t('CONN_LAST', Math.max(0, Math.round(status.now - status.last_ok))))}</p>`);
   parts.push(`<p>${esc(t(status.running && status.mqtt ? 'MQTT_OK' : 'MQTT_NO'))}</p>`);
   $('conn').innerHTML = parts.join('');

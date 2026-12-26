@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.2.2
+Alarme konnten in seltenen Fällen fehlen, obwohl das Plugin „verbunden“ meldete. Behoben:
+- Die Uhr des LoxBerry geht falsch oder wird gestellt
+- Die Einstellungen sind beschädigt: die bisherigen gelten weiter, und die Störung wird gemeldet
+- Benutzer oder Kennwort des MQTT-Brokers ändern sich: der Dienst verbindet sich neu
+- BlaulichtSMS lehnt die Sitzung nur vorübergehend ab: das Plugin versucht es alle 5 Minuten weiter
+- Bei einer Alarmdauer unter 10 Minuten nach einem kurzen Ausfall des Internets
+
 ## 0.2.1
 - Automatische Updates über LoxBerry
 - Update von 0.1.0 behält Anmeldung und Einstellungen, statt ein zweites Plugin anzulegen

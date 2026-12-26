@@ -5,10 +5,11 @@ import logging
 import logging.handlers
 import os
 import signal
+import sys
 import time
 
 from . import client as api
-from .config import load, mtime, read_json, write_json
+from .config import load, load_strict, mtime, read_json, write_json
 from .engine import Engine
 from .presence import Presence
 from .publisher import Publisher, broker
@@ -17,6 +18,8 @@ POLL = 10
 HEARTBEAT = 60
 OFFLINE_AFTER = 60
 RETRIGGER_PAUSE = 1.0
+SESSION_RETRY = 5 * 60
+CLOCK_JUMP = 30
 KIND_NAMES = {
     "de": ["Kein Einsatz", "Sonstiger Einsatz", "Brandeinsatz", "Technischer Einsatz", "Schadstoffeinsatz", "Probealarm"],
     "en": ["No alarm", "Other alarm", "Fire", "Technical rescue", "Hazardous material", "Drill"],
@@ -25,10 +28,17 @@ log = logging.getLogger("einsatzalarm")
 
 
 class Service:
-    def __init__(self, paths, publisher, fetch=api.fetch, now=time.time, sleep=time.sleep):
+    def __init__(self, paths, publisher, fetch=api.fetch, now=time.time, sleep=time.sleep, mono=None, broker_settings=None):
         self.paths, self.publisher, self.fetch, self.now, self.sleep = paths, publisher, fetch, now, sleep
+        self.mono = mono or (time.monotonic if now is time.time else now)
+        self.clock = None
+        self.broker_settings = broker_settings
+        self.general_mark = mtime(paths.general)
+        self.restart = False
         state = read_json(paths.state, {}) or {}
-        self.config = load(paths)
+        config = load_strict(paths)
+        self.config_broken = config is None
+        self.config = load(paths) if config is None else config
         self.engine = Engine(self.config, state)
         self.presence = Presence(paths.finder)
         self.home = {}
@@ -55,11 +65,43 @@ class Service:
         base = (read_json(self.paths.general, {}) or {}).get("Base") or {}
         return "de" if str(base.get("Lang", "de")).lower().startswith("de") else "en"
 
+    def _now(self):
+        """Aktuelle Zeit. Wurde die Uhr gestellt, rücken alle gemerkten Zeitpunkte mit."""
+        now, mono = self.now(), self.mono()
+        if self.clock:
+            jump = (now - self.clock[0]) - (mono - self.clock[1])
+            if abs(jump) > CLOCK_JUMP:
+                log.info("Uhr wurde um %d Sekunden gestellt", jump)
+                self.next_poll += jump
+                self.next_beat += jump
+                self.last_ok += jump if self.last_ok else 0
+                self.engine.shift(jump)
+                self.presence.shift(jump)
+        self.clock = (now, mono)
+        return now
+
+    def _broker_changed(self):
+        mark = mtime(self.paths.general)
+        if self.broker_settings is None or mark == self.general_mark:
+            return
+        self.general_mark = mark
+        general = read_json(self.paths.general)
+        # Eine halb geschriebene Datei ist keine Änderung.
+        if isinstance(general, dict) and general.get("Mqtt") and broker(self.paths.general) != self.broker_settings:
+            log.info("Einstellungen des MQTT-Brokers geaendert, Dienst startet neu")
+            self.restart, self.running = True, False
+
     def _reload(self):
         mark = mtime(self.paths.config)
         if mark != self.config_mark:
             self.config_mark = mark
-            self.config = self.engine.config = load(self.paths)
+            config = load_strict(self.paths)
+            self.config_broken = config is None
+            if config is None:
+                # Lieber mit den alten Einstellungen weiter alarmieren als mit leeren gar nicht.
+                log.error("Einstellungen sind beschaedigt, die bisherigen gelten weiter")
+                return
+            self.config = self.engine.config = config
             self.language = self._language()
             self._watch()
             # Ein alter Einsatz soll nicht auslösen, nur weil jemand neu eingetragen wurde.
@@ -101,9 +143,11 @@ class Service:
         try:
             data = self.fetch(self.session)
         except api.SessionEnded:
-            self.session = None
+            if self.error != "SESSION_ENDED":
+                log.error("Sitzung beendet, bitte im Plugin neu anmelden")
             self.error = "SESSION_ENDED"
-            log.error("Sitzung beendet, bitte im Plugin neu anmelden")
+            # Meist hilft nur neu anmelden. War es eine Störung beim Server, geht es so von selbst weiter.
+            self.next_poll = now + SESSION_RETRY
             return set()
         except api.ApiError as error:
             if error.code != self.error:
@@ -137,6 +181,8 @@ class Service:
             send(name, value)
 
     def _persons(self):
+        if self.config_broken:
+            return
         current = [p["id"] for p in self.config["persons"]]
         if self.publisher.connected:
             for pid in self.known_persons:
@@ -150,14 +196,16 @@ class Service:
             self.known_persons += [pid for pid in current if pid not in self.known_persons]
 
     def online(self, now):
-        return bool(self.session) and now - self.last_ok < OFFLINE_AFTER
+        return (bool(self.session) and self.error != "SESSION_ENDED" and not self.config_broken
+                and now - self.last_ok < OFFLINE_AFTER)
 
     def tick(self):
-        now = self.now()
+        now = self._now()
+        self._broker_changed()
         self._reload()
         self.home = self.presence.states(self.config, now)
         fired = self._drill(now) | self._poll(now)
-        now = self.now()
+        now = self._now()
         self.engine.expire(now)
         self._persons()
         self.publisher.sync()
@@ -170,17 +218,18 @@ class Service:
         self._save(now)
 
     def _save(self, now):
+        current = self.engine.current()
+        write_json(self.paths.status, {
+            "updated": now, "online": self.online(now), "error": "CONFIG" if self.config_broken else self.error, "last_ok": self.last_ok,
+            "mqtt": self.publisher.connected, "department": self.engine.department,
+            "current": current, "away": self.engine.current_away(), "home": self.home,
+            "radio": bool(self.engine.radio_until), "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
+        # Zuletzt, denn das kann bei voller Speicherkarte fehlschlagen.
         state = dict(self.engine.state(), persons=self.known_persons)
         text = json.dumps(state, sort_keys=True)
         if text != self.saved:
             write_json(self.paths.state, state)
             self.saved = text
-        current = self.engine.current()
-        write_json(self.paths.status, {
-            "updated": now, "online": self.online(now), "error": self.error, "last_ok": self.last_ok,
-            "mqtt": self.publisher.connected, "department": self.engine.department,
-            "current": current, "away": self.engine.current_away(), "home": self.home,
-            "radio": bool(self.engine.radio_until), "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
 
     def run(self):
         while self.running:
@@ -215,10 +264,11 @@ def main(paths):
     lock = single_instance(paths)  # noqa: F841, bleibt bis zum Ende offen
     setup_log(paths)
     ca_file = os.path.join(os.path.dirname(paths.general), "mqtt_external_ca.crt")
-    service = Service(paths, Publisher(broker(paths.general), ca_file))
+    settings = broker(paths.general)
+    service = Service(paths, Publisher(settings, ca_file), broker_settings=settings)
 
     def stop(*_):
-        service.running = False
+        service.running = service.restart = False
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     log.info("Dienst gestartet")
@@ -227,3 +277,5 @@ def main(paths):
     finally:
         service.publisher.close()
         log.info("Dienst beendet")
+    if service.restart:
+        os.execvp("python3", ["python3"] + sys.argv)  # gleicher Aufruf, damit service.sh ihn wieder findet

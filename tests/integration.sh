@@ -71,6 +71,15 @@ install_plugin; su loxberry -c "cd $W && bash postupgrade.sh t $P $P 0.1.0 $L $W
 (cd $W && bash postroot.sh t $P $P 0.1.0 $L $W)
 cmp /tmp/vorher $L/data/plugins/$P/session.json || fail "Anmeldung nach Update verloren"
 waitfor status/verbunden 1; waitfor joerg/alarm 1; echo "Update behält Anmeldung, Einstellungen und Alarm"
-grep -rE 'geheim|sitzung-|5550123|Wohnhaus' $L/log/plugins/$P && fail "Privates im Protokoll"
+# Neues Kennwort beim Broker: der Dienst muss sich ohne Zutun neu verbinden
+PID1=$(pgrep -u loxberry -f "einsatzalarm.py daemon"); mosquitto_passwd -b /tmp/pw loxberry neueskennwort; pkill mosquitto; sleep 1; mosquitto -c /tmp/m.conf -d
+python3 - <<PY
+import json
+p="$L/config/system/general.json";d=json.load(open(p));d["Mqtt"]["Brokerpass"]="neueskennwort";json.dump(d,open(p,"w"))
+PY
+sub() { mosquitto_sub -u loxberry -P neueskennwort -t "einsatzalarm/$1" -C 1 -W 5 || true; }
+waitfor status/verbunden 1; waitfor joerg/alarm 1; [ "$(D)" = 1 ] || fail "Dienst nach Brokerwechsel"
+[ "$PID1" = "$(pgrep -u loxberry -f "einsatzalarm.py daemon")" ] || fail "Dienst hat sich nicht selbst neu gestartet"; echo "Neues Broker-Kennwort wird übernommen"
+grep -rE 'geheim|kennwort|sitzung-|5550123|Wohnhaus' $L/log/plugins/$P && fail "Privates im Protokoll"
 sed "s#REPLACELBPBINDIR#$L/bin/plugins/$P#" "$SRC/uninstall/uninstall" | bash; [ "$(D)" = 0 ] || fail "Dienst nach Deinstallation"
 cat $L/log/plugins/$P/einsatzalarm.log; echo "ALLES GUT"

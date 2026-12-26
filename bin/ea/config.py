@@ -206,6 +206,16 @@ class Paths:
                    os.path.join(home, "log", "plugins", folder), run, os.path.join(home, "config", "system"))
 
 
+def load_strict(paths):
+    """Wie load, gibt aber None zurück, wenn die Datei da und nicht brauchbar ist."""
+    if not os.path.exists(paths.config):
+        return copy.deepcopy(DEFAULTS)
+    try:
+        return validate(read_json(paths.config))
+    except ConfigError:
+        return None
+
+
 def load(paths):
     raw = read_json(paths.config, {})
     try:
