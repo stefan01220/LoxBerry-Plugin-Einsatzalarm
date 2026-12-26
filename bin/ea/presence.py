@@ -7,6 +7,7 @@ from .config import read_json
 
 YES = {"1", "true", "yes", "on", "ja", "home", "zuhause", "present", "anwesend", "online", "connected"}
 NO = {"0", "false", "no", "off", "nein", "away", "not_home", "absent", "abwesend", "offline", "disconnected", ""}
+STALE_AFTER = 24 * 3600
 LIKELY = re.compile(r"presen|anwes|anyone|zuhause|home|connected|unifi|bluetooth|\bble\b|wlan|geofence|owntracks", re.I)
 
 
@@ -63,10 +64,15 @@ def candidates(finder_path):
 
 
 class Presence:
-    def __init__(self, finder_path):
+    def __init__(self, finder_path, heard=None):
         self.finder_path = finder_path
         self.payloads = {}
         self.last_home = {}
+        # Wann jedes Topic zuletzt wirklich gesendet wurde. Übersteht einen Neustart.
+        self.heard = {t: s for t, s in heard.items() if isinstance(s, (int, float))} if isinstance(heard, dict) else {}
+        self.received = {}  # nur über MQTT, der Finder kann hinterherhinken
+        self.fresh = set()
+        self.stale = []
 
     def topics(self, config):
         return sorted({p["presence"]["topic"] for p in config["persons"] if p["presence"]})
@@ -79,15 +85,35 @@ class Presence:
             if topic not in self.payloads and isinstance(entry, dict) and isinstance(entry.get("p"), str):
                 self.payloads[topic] = entry["p"]
 
-    def receive(self, topic, payload):
-        self.payloads[topic] = payload
+    def receive(self, topic, payload, retained=False):
+        # Nach jeder Verbindung wiederholt der Broker aufgehobene Werte. Das ist kein Lebenszeichen des Absenders.
+        new = not retained or self.received.get(topic, payload) != payload
+        self.payloads[topic] = self.received[topic] = payload
+        if new:
+            self.fresh.add(topic)
+
+    def saved(self):
+        """Auf Stunden gerundet, damit die Speicherkarte nicht bei jeder Nachricht beschrieben wird."""
+        return {topic: int(seconds // 3600 * 3600) for topic, seconds in self.heard.items()}
+
+    def _listen(self, config, now):
+        old, self.heard = self.heard, {}
+        for topic in self.topics(config):
+            if topic in self.fresh:
+                self.fresh.discard(topic)
+                self.heard[topic] = now
+            elif topic in self.payloads or topic in old:
+                self.heard[topic] = min(old.get(topic, now), now)
 
     def shift(self, seconds):
         self.last_home = {key: value + seconds for key, value in self.last_home.items()}
+        self.heard = {key: value + seconds for key, value in self.heard.items()}
 
     def states(self, config, now):
         """Je Person True, False oder None (unbekannt). Ein kurzer WLAN-Aussetzer zählt nicht als weg."""
         result = {}
+        self._listen(config, now)
+        self.stale = []
         for person in config["persons"]:
             source = person["presence"]
             if not source:
@@ -98,5 +124,9 @@ class Presence:
                 self.last_home[key] = now
             elif state is False and now - self.last_home.get(key, float("-inf")) < config["away_minutes"] * 60:
                 state = True
+            elif state is False and now - self.heard.get(source["topic"], now) >= STALE_AFTER:
+                # Vielleicht ist der Absender ausgefallen. Dann lieber wecken als still bleiben.
+                state = None
+                self.stale.append(person["id"])
             result[person["id"]] = state
         return result

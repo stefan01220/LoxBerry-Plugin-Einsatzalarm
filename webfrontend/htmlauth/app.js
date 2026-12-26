@@ -116,7 +116,7 @@ function drawHero() {
   set('who', top); set('head', title); set('line', line); set('facts', facts);
   set('fire', a ? t('ALARM_STOP') : t('DRILL_START')); $('kindsel').hidden = !!a;
   set('radionow', t(status.radio ? 'RADIO_OFF' : 'RADIO_ON'));
-  people.forEach(p => { const e = root.querySelector(`[data-state="${p.id}"]`); if (e) { const h = (status.home || {})[p.id], text = !p.presence ? '' : t(h === true ? 'PRES_HOME' : h === false ? 'PRES_AWAY' : 'PRES_UNKNOWN'); if (e.textContent !== text) e.textContent = text; e.className = 'state ' + (h === true ? 'in' : ''); } });
+  people.forEach(p => { const e = root.querySelector(`[data-state="${p.id}"]`); if (e) { const h = (status.home || {})[p.id], text = !p.presence ? '' : t(h === true ? 'PRES_HOME' : h === false ? 'PRES_AWAY' : (status.stale || []).includes(p.id) ? 'PRES_STALE' : 'PRES_UNKNOWN'); if (e.textContent !== text) e.textContent = text; e.className = 'state ' + (h === true ? 'in' : ''); } });
 }
 function drawConnection() {
   const parts = [];

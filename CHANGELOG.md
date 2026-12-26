@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.2.3
+- „Unterwegs“ gilt nach 24 Stunden ohne neuen Anwesenheitswert als unbekannt, der Alarm löst dann aus. So bleibt das Haus nicht still, wenn die Anwesenheit ausgefallen ist
+- Bei längeren Reisen die Person im Plugin ausschalten
+
 ## 0.2.2
 Alarme konnten in seltenen Fällen fehlen, obwohl das Plugin „verbunden“ meldete. Behoben:
 - Die Uhr des LoxBerry geht falsch oder wird gestellt

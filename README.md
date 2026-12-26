@@ -4,7 +4,7 @@ Wird Max von seiner Feuerwehr über BlaulichtSMS alarmiert, weiß es das Haus: L
 
 > **Komfortfunktion, kein Ersatz für SMS, Pager oder Sirene.** Kein Produkt von BlaulichtSMS.
 
-**Stand 0.2.2:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
+**Stand 0.2.3:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
 
 ## Voraussetzungen
 - LoxBerry ab Version 3 mit eingerichtetem MQTT Gateway
@@ -52,6 +52,7 @@ Das Plugin misst nicht selbst, sondern liest einen beliebigen MQTT-Wert: WLAN au
 - **Zu Hause:** Der Alarm löst aus.
 - **Unterwegs:** Das Haus bleibt still, auch wenn die Person während des Einsatzes heimkommt. Nur `alarm_unterwegs` geht auf 1.
 - **Unbekannt:** Der Alarm löst aus. Im Zweifel wird gemeldet.
+- **24 Stunden kein neuer Wert:** „Unterwegs“ gilt dann als unbekannt, und der Alarm löst aus. Die Anwesenheit könnte ausgefallen sein. Viele Plugins senden nur bei Änderungen, deshalb kann das auch auf Reisen eintreten. Schalte die Person dafür im Plugin aus.
 - **Kurze Aussetzer:** Anfangs 10 Minuten lang gilt die Person noch als anwesend, weil Handys im Schlaf aus dem WLAN fallen.
 - **Probealarm:** Er löst immer aus.
 

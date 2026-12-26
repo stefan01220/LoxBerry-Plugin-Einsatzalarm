@@ -40,7 +40,8 @@ class Service:
         self.config_broken = config is None
         self.config = load(paths) if config is None else config
         self.engine = Engine(self.config, state)
-        self.presence = Presence(paths.finder)
+        self.presence = Presence(paths.finder, state.get("heard"))
+        self.stale = []
         self.home = {}
         self._watch()
         self.known_persons = list(state.get("persons") or [])
@@ -204,6 +205,10 @@ class Service:
         self._broker_changed()
         self._reload()
         self.home = self.presence.states(self.config, now)
+        if self.presence.stale != self.stale:
+            self.stale = self.presence.stale
+            if self.stale:
+                log.warning("Seit 24 Stunden kein neuer Anwesenheitswert, Personen: %d. Alarme werden gemeldet", len(self.stale))
         fired = self._drill(now) | self._poll(now)
         now = self._now()
         self.engine.expire(now)
@@ -222,10 +227,10 @@ class Service:
         write_json(self.paths.status, {
             "updated": now, "online": self.online(now), "error": "CONFIG" if self.config_broken else self.error, "last_ok": self.last_ok,
             "mqtt": self.publisher.connected, "department": self.engine.department,
-            "current": current, "away": self.engine.current_away(), "home": self.home,
+            "current": current, "away": self.engine.current_away(), "home": self.home, "stale": self.stale,
             "radio": bool(self.engine.radio_until), "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
         # Zuletzt, denn das kann bei voller Speicherkarte fehlschlagen.
-        state = dict(self.engine.state(), persons=self.known_persons)
+        state = dict(self.engine.state(), persons=self.known_persons, heard=self.presence.saved())
         text = json.dumps(state, sort_keys=True)
         if text != self.saved:
             write_json(self.paths.state, state)

@@ -66,7 +66,7 @@ class Publisher:
 
     def _on_message(self, client, userdata, message):
         if self._receive:
-            self._receive(message.topic, message.payload.decode("utf-8", "replace"))
+            self._receive(message.topic, message.payload.decode("utf-8", "replace"), bool(message.retain))
 
     def watch(self, topics, receive):
         """Fremde Werte mitlesen, zum Beispiel die Anwesenheit."""

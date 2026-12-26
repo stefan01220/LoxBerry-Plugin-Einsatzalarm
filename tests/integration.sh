@@ -71,6 +71,17 @@ install_plugin; su loxberry -c "cd $W && bash postupgrade.sh t $P $P 0.1.0 $L $W
 (cd $W && bash postroot.sh t $P $P 0.1.0 $L $W)
 cmp /tmp/vorher $L/data/plugins/$P/session.json || fail "Anmeldung nach Update verloren"
 waitfor status/verbunden 1; waitfor joerg/alarm 1; echo "Update behält Anmeldung, Einstellungen und Alarm"
+# Anwesenheit seit zwei Tagen ohne neuen Wert, der Broker wiederholt nur den aufgehobenen
+PW=testkennwort; hold() { mosquitto_pub -u loxberry -P $PW -t UniFi/presence ${1:-} -m '{"groups":{"Joerg":{"anyone":false}}}'; sleep 2; }
+hold -r; api status '{}' | grep -q '"stale": \[\]' || fail "frischer Wert gilt als alt"
+pkill -u loxberry -f "einsatzalarm.py daemon"; sleep 2
+python3 - <<PY
+import json
+p="$L/data/plugins/$P/state.json";d=json.load(open(p));assert "UniFi/presence" in d["heard"];d["heard"]["UniFi/presence"]-=2*86400;json.dump(d,open(p,"w"))
+PY
+su loxberry -c "bash $L/system/cron/cron.05min/$P"; waitfor status/verbunden 1; sleep 2
+api status '{}' | grep -q '"stale": \["joerg"\]' || fail "Alter Anwesenheitswert nicht erkannt"
+hold; api status '{}' | grep -q '"joerg": false' || fail "Neuer Wert hebt es nicht auf"; echo "Veraltete Anwesenheit wird erkannt"
 # Neues Kennwort beim Broker: der Dienst muss sich ohne Zutun neu verbinden
 PID1=$(pgrep -u loxberry -f "einsatzalarm.py daemon"); mosquitto_passwd -b /tmp/pw loxberry neueskennwort; pkill mosquitto; sleep 1; mosquitto -c /tmp/m.conf -d
 python3 - <<PY

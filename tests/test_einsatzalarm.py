@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import time
+import types
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -330,6 +331,73 @@ class AtHome(Base):
         write_json(self.paths.finder, {"incoming": {"UniFi/presence": {"p": '{"groups":{"Max":{"anyone":false}}}', "t": 1}}})
         self.ready(HOME)
         self.assertEqual(self.alert()[0], "0")
+
+    def test_away_without_news_for_a_day_alerts(self):
+        self.ready(HOME)
+        self.home(False)
+        self.step()
+        self.step(23 * 3600)
+        self.assertEqual(self.alert(), ("0", "1", "0"))
+        self.step(3600)
+        self.assertEqual(read_json(self.paths.status)["stale"], ["max"])
+        self.assertEqual(self.alert("b")[0], "1")
+        self.home(False)  # der Absender lebt wieder
+        self.step(3700)
+        self.assertEqual(read_json(self.paths.status)["stale"], [])
+        self.assertEqual(self.alert("c"), ("0", "1", "0"))
+
+    def test_regular_away_messages_keep_it_quiet(self):
+        self.ready(HOME)
+        for _ in range(60):
+            self.home(False)
+            self.step(3600)
+        self.assertEqual(self.alert(), ("0", "1", "0"))
+
+    def test_home_never_gets_stale(self):
+        self.ready(HOME)
+        self.home(True)
+        self.step(72 * 3600)
+        self.assertEqual((self.service.home, self.service.stale), ({"max": True}, []))
+
+    def test_repeated_retained_value_is_no_news(self):
+        text = '{"groups":{"Max":{"anyone":false}}}'
+        self.ready(HOME)
+        self.pub.receive("UniFi/presence", text)
+        self.step()
+        self.step(20 * 3600)
+        self.pub.receive("UniFi/presence", text, True)  # neue Verbindung zum Broker
+        self.step(5 * 3600)
+        self.assertEqual(self.service.stale, ["max"])
+        self.pub.receive("UniFi/presence", text.replace("}}}", "},\"n\":1}}"), True)  # in der Pause geändert
+        self.step()
+        self.assertEqual(self.service.stale, [])
+
+    def test_age_survives_restart_and_clock_change(self):
+        text = '{"groups":{"Max":{"anyone":false}}}'
+        write_json(self.paths.finder, {"incoming": {"UniFi/presence": {"p": text}}})
+        self.ready(HOME)
+        self.step(20 * 3600)
+        write_json(self.paths.finder, {"incoming": {"UniFi/presence": {"p": text.replace("false", "true")}}})  # hinkt nach
+        self.start()
+        self.pub.receive("UniFi/presence", text, True)
+        self.step()
+        self.assertEqual(self.service.stale, [])
+        self.set_clock(48 * 3600)
+        self.step()
+        self.assertEqual(self.service.stale, [])
+        self.step(5 * 3600)
+        self.assertEqual(self.service.stale, ["max"])
+
+    def test_state_file_is_not_written_for_every_message(self):
+        self.time = self.time // 3600 * 3600 + 60
+        self.ready(HOME)
+        self.home(False)
+        self.step()
+        before = self.service.saved
+        for _ in range(20):
+            self.home(False)
+            self.step()
+        self.assertEqual(self.service.saved, before)
 
     def test_person_without_presence_is_unaffected(self):
         self.ready(HOME, ANNA)
@@ -671,6 +739,16 @@ class MqttClient(unittest.TestCase):
         pub.set("a", "1")
         pub.sync()
         self.assertEqual(raw.out, [("einsatzalarm/a", "1")])
+
+    def test_retained_flag_is_passed_on(self):
+        got = []
+        raw = types.SimpleNamespace(**{n: lambda *a, **k: None for n in (
+            "will_set", "reconnect_delay_set", "connect_async", "loop_start", "subscribe")})
+        pub = Publisher({"host": "h", "port": 1, "user": "", "password": "", "tls": False}, client=raw)
+        pub.watch(["x"], lambda *a: got.append(a))
+        for flag in (0, 1):
+            pub._on_message(raw, None, types.SimpleNamespace(topic="x", payload=b"1", retain=flag))
+        self.assertEqual(got, [("x", "1", False), ("x", "1", True)])
 
 
 if __name__ == "__main__":
