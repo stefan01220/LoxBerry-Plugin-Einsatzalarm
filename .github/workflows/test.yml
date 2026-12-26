@@ -15,7 +15,7 @@ jobs:
             printf "deb [check-valid-until=no] $S/debian/$T bullseye main\ndeb [check-valid-until=no] $S/debian-security/$T bullseye-security main\n" > /etc/apt/sources.list
           fi
           apt-get update -qq
-          apt-get install -y -qq --allow-downgrades git ca-certificates curl procps python3 python3-paho-mqtt php-cli php-json php-xml php-mbstring php-curl mosquitto mosquitto-clients >/dev/null
+          apt-get install -y -qq --allow-downgrades git ca-certificates curl procps python3 python3-paho-mqtt php-cli php-json php-xml php-mbstring php-curl mosquitto mosquitto-clients zip unzip libconfig-simple-perl libjson-perl libcgi-pm-perl libhtml-template-perl libdbi-perl libdbd-sqlite3-perl libwww-perl libstring-random-perl >/dev/null
       - uses: actions/checkout@v4
         with: {path: plugin}
       - uses: actions/checkout@v4
@@ -25,3 +25,5 @@ jobs:
         run: python3 plugin/tests/test_einsatzalarm.py 2>&1 | tail -4
       - name: Mit echtem LoxBerry-Code
         run: EA_CONTAINER=1 bash plugin/tests/integration.sh lb
+      - name: Automatisches Update mit echtem LoxBerry-Updater
+        run: EA_CONTAINER=1 bash plugin/tests/update.sh lb

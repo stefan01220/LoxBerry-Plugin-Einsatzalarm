@@ -4,7 +4,7 @@ Wird Max von seiner Feuerwehr über BlaulichtSMS alarmiert, weiß es das Haus: L
 
 > **Komfortfunktion, kein Ersatz für SMS, Pager oder Sirene.** Kein Produkt von BlaulichtSMS.
 
-**Stand 0.2.0:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
+**Stand 0.2.1:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
 
 ## Voraussetzungen
 - LoxBerry ab Version 3 mit eingerichtetem MQTT Gateway
@@ -17,6 +17,11 @@ Wird Max von seiner Feuerwehr über BlaulichtSMS alarmiert, weiß es das Haus: L
 3. **Einsatzarten:** Stichwörter eurer Feuerwehr prüfen und mit einem eigenen Text ausprobieren.
 4. **Anwesenheit (freiwillig):** Bei der Person auswählen, woran man erkennt, dass sie zu Hause ist. Dann löst ein Alarm nur aus, wenn sie da ist.
 5. **Loxone:** Eingänge anlegen, dann einen Probealarm auslösen. Er geht nur an Loxone, nie an BlaulichtSMS.
+
+## Automatische Updates
+LoxBerry sucht selbst nach neuen Versionen. Ob sie gleich installiert oder nur gemeldet werden, stellst du in der Plugin-Verwaltung bei **Automatische Updates** ein. Anmeldung und Einstellungen bleiben erhalten.
+
+Wer 0.1.0 installiert hat, muss diese Version einmal von Hand installieren. Danach geht es von selbst.
 
 ## Werte
 Alle Namen beginnen mit `einsatzalarm/`. In Loxone wird `/` zu `_`.
