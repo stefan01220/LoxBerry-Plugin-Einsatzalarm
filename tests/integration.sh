@@ -91,6 +91,43 @@ PY
 sub() { mosquitto_sub -u loxberry -P neueskennwort -t "einsatzalarm/$1" -C 1 -W 5 || true; }
 waitfor status/verbunden 1; waitfor joerg/alarm 1; [ "$(D)" = 1 ] || fail "Dienst nach Brokerwechsel"
 [ "$PID1" = "$(pgrep -u loxberry -f "einsatzalarm.py daemon")" ] || fail "Dienst hat sich nicht selbst neu gestartet"; echo "Neues Broker-Kennwort wird übernommen"
-grep -rE 'geheim|kennwort|sitzung-|5550123|Wohnhaus' $L/log/plugins/$P && fail "Privates im Protokoll"
+# Telegram: echter Versand des LoxBerry, nur api.telegram.org ist nachgestellt
+if [ -f $L/sbin/notifyproviders/telegram.pl ]; then
+api telegram '{}' | grep -q '"SETUP"' || fail "Telegram gilt schon als eingerichtet"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=api.telegram.org -addext subjectAltName=DNS:api.telegram.org -keyout /tmp/tg.key -out /tmp/tg.crt 2>/dev/null
+cat /tmp/tg.crt >> /etc/ssl/certs/ca-certificates.crt; echo "127.0.0.1 api.telegram.org" >> /etc/hosts
+cat > /tmp/tg.py <<'PY'
+import json,os,ssl
+from http.server import BaseHTTPRequestHandler,HTTPServer
+class H(BaseHTTPRequestHandler):
+    def log_message(self,*a):pass
+    def do_POST(self):
+        b=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        bad=os.path.exists("/tmp/tgfail") or b["chat_id"]=="666"
+        open("/tmp/tg.log","a",encoding="utf-8").write(json.dumps([self.path,b["chat_id"],bad,b["text"]],ensure_ascii=False)+"\n")
+        r=json.dumps({"ok":False,"description":"kaputt"} if bad else {"ok":True,"result":{}}).encode()
+        self.send_response(400 if bad else 200);self.send_header("Content-Length",str(len(r)));self.end_headers();self.wfile.write(r)
+s=HTTPServer(("127.0.0.1",443),H);c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain("/tmp/tg.crt","/tmp/tg.key");s.socket=c.wrap_socket(s.socket,server_side=True);s.serve_forever()
+PY
+: > /tmp/tg.log; python3 /tmp/tg.py & sleep 1
+echo '{"ACTIVATE_TELEGRAM":1,"BOT_TOKEN":"123:TGTOKEN","RECIPIENTS":[{"NAME":"A","CHAT_ID":"5"},{"NAME":"B","CHAT_ID":"666"}]}' > $L/config/system/telegram.json
+chown loxberry $L/config/system/telegram.json; chmod 600 $L/config/system/telegram.json
+api telegram '{}' > /tmp/tgstate; grep -q '"OK"' /tmp/tgstate || fail "Telegram nicht erkannt"; grep -q TGTOKEN /tmp/tgstate && fail "Token in der Antwort"
+tgwait() { for _ in $(seq 1 60); do grep -qF "$1" /tmp/tg.log && return 0; sleep .5; done; cat /tmp/tg.log; fail "Telegram: $1"; }
+tgcfg() { api config '{}' | python3 -c "import json,sys;c=json.load(sys.stdin)['config'];c['telegram']={'active':True,'details':$1,'faults':True};print(json.dumps({'config':c}))" > /tmp/c; api save "$(cat /tmp/c)" | grep -q '"active": true' || fail "Telegram einschalten"; sleep 3; }
+[ ! -s /tmp/tg.log ] || fail "Telegram sendet ungefragt"
+tgcfg False; [ ! -s /tmp/tg.log ] || fail "Telegram meldet alten Einsatz"
+api drill '{"kind":3,"text":"Geheimtext <A&B>"}' >/dev/null; tgwait '🛠 Probealarm: Technischer Einsatz für Jörg\nFF Musterhausen, '
+sleep 5; grep -q Geheimtext /tmp/tg.log && fail "Alarmtext ohne Erlaubnis verschickt"
+[ "$(grep -c . /tmp/tg.log)" = 2 ] || fail "Ein kaputter Empfänger führt zu Wiederholungen"
+api status '{}' | grep -q '"telegram": "OK"' || fail "Ergebnis fehlt"
+touch /tmp/tgfail; tgcfg True; api drill '{"kind":2,"text":"Brand <A&B> Größe"}' >/dev/null
+tgwait '🔥 Probealarm: Brandeinsatz für Jörg\nBrand ‹A&amp;B› Größe\n'; rm /tmp/tgfail
+tgwait '"5", false, "ℹ️ <b>Info'; for _ in $(seq 1 60); do grep 'Größe' /tmp/tg.log | grep -q '"5", false' && break; sleep .5; done
+grep 'Größe' /tmp/tg.log | grep -q '"5", false' || fail "Kein zweiter Versuch"; cat /tmp/tg.log
+grep -r TGTOKEN $L/log/plugins/$P $L/data/plugins/$P $L/config/plugins/$P /dev/shm/${P}_* && fail "Token beim Plugin"
+echo "Telegram über den LoxBerry"
+else [ "${EA_OLD:-}" = 1 ] || fail "LoxBerry ohne Telegram"; api telegram '{}' | grep -q '"OLD"' || fail "alter LoxBerry"; fi
+grep -rE 'geheim|kennwort|Größe|TGTOKEN|sitzung-|5550123|Wohnhaus' $L/log/plugins/$P && fail "Privates im Protokoll"
 sed "s#REPLACELBPBINDIR#$L/bin/plugins/$P#" "$SRC/uninstall/uninstall" | bash; [ "$(D)" = 0 ] || fail "Dienst nach Deinstallation"
 cat $L/log/plugins/$P/einsatzalarm.log; echo "ALLES GUT"

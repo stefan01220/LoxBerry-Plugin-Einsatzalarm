@@ -14,6 +14,7 @@ DEFAULTS = {
     "reset_minutes": 60,
     "away_minutes": 10,
     "radio": {"active": False, "minutes": 10},
+    "telegram": {"active": False, "details": False, "faults": True},
     "kinds": {
         "1": {"active": True, "words": []},
         "2": {"active": True, "words": ["B1", "B2", "B3", "B4", "Brand", "Rauch", "Feuer"]},
@@ -87,6 +88,9 @@ def validate(raw):
     radio = raw.get("radio") if isinstance(raw.get("radio"), dict) else {}
     result["radio"] = {"active": bool(radio.get("active", False)),
                        "minutes": _number(radio.get("minutes", 10), 1, 720, "ERR_RADIO")}
+
+    given = raw.get("telegram") if isinstance(raw.get("telegram"), dict) else {}
+    result["telegram"] = {key: bool(given.get(key, value)) for key, value in DEFAULTS["telegram"].items()}
 
     persons = raw.get("persons", [])
     if not isinstance(persons, list) or len(persons) > 20:
@@ -190,6 +194,7 @@ class Paths:
         self.drill = os.path.join(run, "drill.json")
         self.finder = "/dev/shm/mqttfinder.json"  # vom LoxBerry: zuletzt gesehene MQTT-Werte
         self.general = os.path.join(system, "general.json")
+        self.telegram = os.path.join(system, "telegram.json")
         self.gateway = os.path.join(system, "mqttgateway.json")
 
     @classmethod

@@ -45,7 +45,7 @@ background:var(--soot);color:var(--bone);font:17px/1.5 "Barlow","Segoe UI",Robot
 #ea .sw::after{content:"";position:absolute;left:4px;top:4px;width:24px;height:24px;border:0;border-radius:50%;background:#fff;opacity:1;transform:none;transition:left .2s}
 #ea .sw:checked{background:var(--red)}#ea .sw:checked::after{left:26px}
 #ea label{font-weight:600;display:block;margin:14px 0 5px;color:inherit}
-#ea .line{display:flex;gap:14px;align-items:center;justify-content:space-between;margin-top:14px}#ea .line label{margin:0}
+#ea .line{display:flex;gap:14px;align-items:center;justify-content:space-between;margin-top:14px}#ea .line label{margin:0}#ea .line small{display:block;font-weight:400}#ea .sw:disabled{opacity:.45;cursor:default}
 #ea .f{width:100%;min-height:48px;border:1px solid #8a746a;border-radius:4px;background:var(--soot);padding:0 14px}
 #ea .f::placeholder,#ea .chips input::placeholder{color:#a08d84;opacity:1}
 #ea .kind{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:14px 0;border-top:1px solid var(--ash)}

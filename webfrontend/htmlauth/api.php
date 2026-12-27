@@ -19,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_EINSATZALARM'] ??
 	ea_fail(403);
 }
 $command = $_GET['cmd'] ?? '';
-if (!is_string($command) || !in_array($command, ['config', 'status', 'save', 'classify', 'login', 'logout', 'drill', 'loxone', 'radio', 'presence'], true)) {
+if (!is_string($command) || !in_array($command, ['config', 'status', 'save', 'classify', 'login', 'logout', 'drill', 'loxone', 'radio', 'presence', 'telegram'], true)) {
 	ea_fail(400);
 }
 $body = file_get_contents('php://input', false, null, 0, 200000);

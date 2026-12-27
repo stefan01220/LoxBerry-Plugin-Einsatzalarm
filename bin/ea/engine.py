@@ -40,6 +40,7 @@ class Engine:
         self.last = state.get("last") if isinstance(state.get("last"), dict) else None
         self.department = state.get("department") or ""
         self.radio_until = state.get("radio_until") or 0
+        self.news = []  # neue Alarme, noch nicht per Telegram gemeldet
 
     def state(self):
         return {"handled": self.handled, "active": self.active, "last": self.last, "department": self.department,
@@ -118,6 +119,7 @@ class Engine:
             self.active.append(entry)
         entry["persons"].update({pid: mine[pid] for pid in present})
         entry.setdefault("away", {}).update({pid: mine[pid] for pid in away})
+        self.news.append(dict(info, drill=False, persons=new, away=away))
         return set(present)
 
     def start_drill(self, kind, now, text, address=""):
@@ -126,6 +128,7 @@ class Engine:
         self.active.append({"id": "drill", "drill": True, "kind": kind, "text": clean(text, 150) or EMPTY,
                             "address": clean(address, 100) or EMPTY, "time": now,
                             "persons": {pid: 0 for pid in people}, "until": now + DRILL_SECONDS})
+        self.news.append(dict(self.active[-1], persons=people, away=[]))
         self._radio_on(now)
         return set(people)
 

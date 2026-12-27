@@ -4,7 +4,7 @@ Wird Max von seiner Feuerwehr über BlaulichtSMS alarmiert, weiß es das Haus: L
 
 > **Komfortfunktion, kein Ersatz für SMS, Pager oder Sirene.** Kein Produkt von BlaulichtSMS.
 
-**Stand 0.2.3:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
+**Stand 0.3.0:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
 
 ## Voraussetzungen
 - LoxBerry ab Version 3 mit eingerichtetem MQTT Gateway
@@ -55,6 +55,13 @@ Das Plugin misst nicht selbst, sondern liest einen beliebigen MQTT-Wert: WLAN au
 - **24 Stunden kein neuer Wert:** „Unterwegs“ gilt dann als unbekannt, und der Alarm löst aus. Die Anwesenheit könnte ausgefallen sein. Viele Plugins senden nur bei Änderungen, deshalb kann das auch auf Reisen eintreten. Schalte die Person dafür im Plugin aus.
 - **Kurze Aussetzer:** Anfangs 10 Minuten lang gilt die Person noch als anwesend, weil Handys im Schlaf aus dem WLAN fallen.
 - **Probealarm:** Er löst immer aus.
+
+## Telegram
+Unter „Telegram“ kannst du Einsätze zusätzlich aufs Handy melden lassen. Das Plugin nutzt den Bot und die Empfänger, die im LoxBerry unter Telegram eingerichtet sind, und hat keinen eigenen Zugang. Dafür muss der LoxBerry Telegram schon können.
+
+- **Inhalt:** Einsatzart, Person, Feuerwehr und Uhrzeit. Alarmtext und Adresse nur, wenn du es einschaltest, denn sie gehen dann über die Server von Telegram.
+- **Unterwegs:** Die Nachricht kommt auch, wenn niemand zu Hause ist und das Haus still bleibt.
+- **Störungen:** Können sechs Minuten lang keine Alarme empfangen werden, kommt eine Nachricht, und eine zweite, sobald es wieder geht. Ist das Internet ausgefallen, kommt auch sie nicht an. Fällt der LoxBerry selbst aus, meldet das nur Loxone über das Lebenszeichen.
 
 ## Funk
 Ist „Funk einschalten“ aktiv, geht `einsatz/funk` bei einem Alarm für die eingestellte Zeit auf 1. Den Ton spielt Loxone über den Audioserver ab, zum Beispiel von einem Line-Eingang. Das Plugin überträgt selbst keinen Ton.

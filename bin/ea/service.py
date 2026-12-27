@@ -13,6 +13,7 @@ from .config import load, load_strict, mtime, read_json, write_json
 from .engine import Engine
 from .presence import Presence
 from .publisher import Publisher, broker
+from .telegram import Telegram, alarm_text, fault_text, TEXTS as TELEGRAM_TEXTS
 
 POLL = 10
 HEARTBEAT = 60
@@ -20,6 +21,8 @@ OFFLINE_AFTER = 60
 RETRIGGER_PAUSE = 1.0
 SESSION_RETRY = 5 * 60
 CLOCK_JUMP = 30
+FAULT_AFTER = 5 * 60  # dazu die Minute bis "nicht verbunden", zusammen sechs
+FAULT_RETRY = 5 * 60
 KIND_NAMES = {
     "de": ["Kein Einsatz", "Sonstiger Einsatz", "Brandeinsatz", "Technischer Einsatz", "Schadstoffeinsatz", "Probealarm"],
     "en": ["No alarm", "Other alarm", "Fire", "Technical rescue", "Hazardous material", "Drill"],
@@ -28,11 +31,12 @@ log = logging.getLogger("einsatzalarm")
 
 
 class Service:
-    def __init__(self, paths, publisher, fetch=api.fetch, now=time.time, sleep=time.sleep, mono=None, broker_settings=None):
+    def __init__(self, paths, publisher, fetch=api.fetch, now=time.time, sleep=time.sleep, mono=None, broker_settings=None, telegram=None):
         self.paths, self.publisher, self.fetch, self.now, self.sleep = paths, publisher, fetch, now, sleep
         self.mono = mono or (time.monotonic if now is time.time else now)
         self.clock = None
         self.broker_settings = broker_settings
+        self.telegram = telegram or Telegram(paths)
         self.general_mark = mtime(paths.general)
         self.restart = False
         state = read_json(paths.state, {}) or {}
@@ -45,6 +49,9 @@ class Service:
         self.home = {}
         self._watch()
         self.known_persons = list(state.get("persons") or [])
+        self.fault_told = bool(state.get("fault_told"))
+        self.fault_since = self.fault_next = None
+        self.telegram_last = ""
         self.saved = None
         self.config_mark = mtime(paths.config)
         self.session_mark = mtime(paths.session)
@@ -200,6 +207,48 @@ class Service:
         return (bool(self.session) and self.error != "SESSION_ENDED" and not self.config_broken
                 and now - self.last_ok < OFFLINE_AFTER)
 
+    def _fault(self, now):
+        """Warum gerade keine Alarme ankommen, sonst leer. Ohne Anmeldung ist das Plugin nur nicht eingerichtet."""
+        if self.config_broken:
+            return "CONFIG"
+        if not self.session:
+            return ""
+        if not self.online(now):
+            return self.error or "API"
+        return "" if self.publisher.connected else "MQTT"
+
+    def _tell(self, now):
+        """Telegram, immer erst nach Loxone."""
+        while self.telegram.results:
+            purpose, ok = self.telegram.results.popleft()
+            self.telegram_last = "OK" if ok else "FAILED"
+            if not ok:
+                log.warning("Telegram-Nachricht nicht zugestellt")
+            if purpose == "fault":
+                self.fault_told = self.fault_told or ok
+        news, self.engine.news = self.engine.news, []
+        settings = self.config["telegram"]
+        if not settings["active"]:
+            self.fault_since, self.fault_told = None, False
+            return
+        for item in news:
+            self.telegram.send("alarm", alarm_text(item, self.config, KIND_NAMES[self.language], self.engine.department, self.language))
+        # Nicht die Uhrzeit, die kann gestellt werden.
+        mono, reason = self.mono(), self._fault(now) if settings["faults"] else ""
+        if not reason:
+            if self.fault_told and self.online(now) and self.publisher.connected:
+                self.telegram.send("over", TELEGRAM_TEXTS[self.language]["over"])
+                self.fault_told = False
+            self.fault_since = None
+            return
+        if self.fault_since is None:
+            self.fault_since = mono
+            self.fault_next = mono + FAULT_AFTER
+        if not self.fault_told and mono >= self.fault_next:
+            # Ohne Internet kommt auch die Meldung nicht hinaus, darum später noch einmal.
+            self.fault_next = mono + FAULT_RETRY
+            self.telegram.send("fault", fault_text(reason, self.language))
+
     def tick(self):
         now = self._now()
         self._broker_changed()
@@ -220,6 +269,10 @@ class Service:
             self.next_beat = now + HEARTBEAT
             self.beat = self.beat % 1000 + 1
             self.publisher.pulse("status/lebenszeichen", str(self.beat))
+        try:
+            self._tell(now)
+        except Exception as error:  # Telegram ist nur eine Zugabe und darf nichts anderes aufhalten
+            log.error("Telegram: %s", type(error).__name__)
         self._save(now)
 
     def _save(self, now):
@@ -228,9 +281,9 @@ class Service:
             "updated": now, "online": self.online(now), "error": "CONFIG" if self.config_broken else self.error, "last_ok": self.last_ok,
             "mqtt": self.publisher.connected, "department": self.engine.department,
             "current": current, "away": self.engine.current_away(), "home": self.home, "stale": self.stale,
-            "radio": bool(self.engine.radio_until), "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
+            "telegram": self.telegram_last, "radio": bool(self.engine.radio_until), "last": self.engine.last, "values": dict(self.publisher.values, **{"status/lebenszeichen": str(self.beat)})})
         # Zuletzt, denn das kann bei voller Speicherkarte fehlschlagen.
-        state = dict(self.engine.state(), persons=self.known_persons, heard=self.presence.saved())
+        state = dict(self.engine.state(), persons=self.known_persons, heard=self.presence.saved(), fault_told=self.fault_told)
         text = json.dumps(state, sort_keys=True)
         if text != self.saved:
             write_json(self.paths.state, state)

@@ -18,6 +18,7 @@ paths = Paths(*[os.path.join(folder, n) for n in ("config", "data", "log", "run"
 paths.finder = os.path.join(folder, "finder.json")
 FINDER = {"UniFi/presence": {"p": '{"anyone":true,"groups":{"Max":{"anyone":true},"Anna":{"anyone":false}}}'}, "bluetooth/max/home": {"p": "1"}}
 commands.write_json(paths.finder, {"incoming": FINDER})
+commands.telegram_state = lambda paths: "SETUP" if "setup" in sys.argv else "OK"
 threading.Thread(target=service_module.Service(paths, FakePublisher()).run, daemon=True).start()
 
 

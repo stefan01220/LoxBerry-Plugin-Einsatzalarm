@@ -138,5 +138,22 @@
 "COPYRIGHT": "© 2026 Stefan Regenfelder. All rights reserved.",
 "ERR_AWAY": "Please enter 0 to 120 minutes.",
 "ERR_RADIO": "Please enter 1 to 720 minutes.",
-"ERR_PRESENCE": "This MQTT value is invalid. Wildcards such as # and + are not allowed."
+"ERR_PRESENCE": "This MQTT value is invalid. Wildcards such as # and + are not allowed.",
+"TAB_telegram": "Telegram",
+"TG_HEAD": "To your phone as well",
+"TG_TEXT": "In addition to Loxone, the plugin sends a Telegram message to all recipients entered in the LoxBerry. This also happens when the alerted person is away and the house stays quiet.",
+"TG_active": "Report alarms by Telegram",
+"TG_active_NOTE": "Kind of alarm, person, fire department and time.",
+"TG_details": "Include alarm text and address",
+"TG_details_NOTE": "They then pass through the servers of Telegram. Ask your fire department first.",
+"TG_faults": "Report faults",
+"TG_faults_NOTE": "When no alarms can be received for six minutes, and when it works again.",
+"TG_BOX": "Telegram in the LoxBerry",
+"TG_OK": "Set up.",
+"TG_SETUP": "Not set up yet or switched off in the LoxBerry. Nothing is sent until then.",
+"TG_OLD": "Your LoxBerry does not support Telegram yet. It needs an update.",
+"TG_LINK": "Open the Telegram settings of the LoxBerry",
+"TG_TRY": "To try it, start a drill above. Note that it also goes to Loxone.",
+"TG_LAST_OK": "The last message was delivered.",
+"TG_LAST_FAILED": "The last message could not be delivered."
 }

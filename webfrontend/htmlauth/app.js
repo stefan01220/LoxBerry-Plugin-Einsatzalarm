@@ -5,7 +5,7 @@ const data = JSON.parse(document.getElementById('ea-data').textContent), T = dat
 const t = (key, ...values) => values.reduce((s, v, i) => s.replace('{' + i + '}', () => v), T[key] || key);
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const COLORS = {1: '#b9a9a1', 2: '#e8190f', 3: '#3d8fe0', 4: '#ffb000', 5: '#75665f'}, ORDER = [2, 3, 4, 5, 1];
-const TABS = ['personen', 'arten', 'loxone', 'zugang'];
+const TABS = ['personen', 'arten', 'loxone', 'telegram', 'zugang'];
 const kindName = k => t('KIND_' + k);
 let config = null, status = {}, loggedIn = false, inputs = [], template = '', tab = '', sources = [], custom = '', busy = Promise.resolve();
 
@@ -37,6 +37,8 @@ root.innerHTML = `<div class="hero" id="ea-hero"><canvas id="ea-fire-canvas" ari
 <div class="box"><h3>${esc(t('RADIO_HEAD'))}</h3><p class="note">${esc(t('RADIO_TEXT'))}</p><div class="line"><label for="ea-radio">${esc(t('RADIO_ACTIVE'))}</label><input class="sw" type="checkbox" id="ea-radio" data-role="none"></div>${field('radiomin', 'RADIO_MINUTES', 'inputmode="numeric"')}<div class="acts"><button type="button" id="ea-radionow" data-role="none"></button></div><p class="msg" id="ea-radiomsg" role="status"></p></div></div></div></section>
 <section role="tabpanel" id="ea-s-loxone" aria-labelledby="ea-t-loxone">${head('LOX_HEAD', 'LOX_TEXT', `<button type="button" class="go" id="ea-download" data-role="none">${esc(t('LOX_DOWNLOAD'))}</button>`)}<p class="note" id="ea-loxnote"></p><p class="note">${esc(t('LOX_TEXTS'))}</p>
 <div class="scroll"><table data-role="none"><thead><tr><th>${esc(t('LOX_INPUT'))}</th><th>${esc(t('LOX_VALUE'))}</th><th>${esc(t('LOX_NAME'))}</th><th>${esc(t('LOX_TOPIC'))}</th></tr></thead><tbody id="ea-values"></tbody></table></div><div class="box"><h3>${esc(t('LOX_FAULT_HEAD'))}</h3><p class="note">${esc(t('LOX_FAULT'))}</p><p class="note">${esc(t('LOX_GARAGE'))}</p></div></section>
+<section role="tabpanel" id="ea-s-telegram" aria-labelledby="ea-t-telegram">${head('TG_HEAD', 'TG_TEXT')}<div class="two"><div>${['active', 'details', 'faults'].map(n => `<div class="line"><label for="ea-tg-${n}">${esc(t('TG_' + n))}<small>${esc(t('TG_' + n + '_NOTE'))}</small></label><input class="sw" type="checkbox" id="ea-tg-${n}" data-tg="${n}" data-role="none"></div>`).join('')}<p class="msg" id="ea-tgmsg" role="status"></p></div>
+<div class="box"><h3>${esc(t('TG_BOX'))}</h3><p id="ea-tgstate" role="status"></p><p class="note" id="ea-tglast"></p><p style="margin-top:14px"><a id="ea-tglink" href="/admin/system/telegram.cgi">${esc(t('TG_LINK'))}</a></p><p class="note" style="margin-top:14px">${esc(t('TG_TRY'))}</p></div></div></section>
 <section role="tabpanel" id="ea-s-zugang" aria-labelledby="ea-t-zugang">${head('ACC_HEAD', 'ACC_TEXT')}<div class="two"><form id="ea-login" data-ajax="false">${field('customer', 'CUSTOMER', 'inputmode="numeric"')}${field('username', 'MONITOR')}${field('password', 'PASSWORD').replace('type="text" autocomplete="off"', 'type="password" autocomplete="new-password"')}<p class="note" style="margin-top:8px">${esc(t('PASSWORD_NOTE'))}</p><div class="acts"><button class="go" id="ea-loginbtn" data-role="none">${esc(t('LOGIN'))}</button><button type="button" id="ea-logout" data-role="none">${esc(t('LOGOUT'))}</button></div><p class="msg" id="ea-loginmsg" role="status"></p></form>
 <div class="box"><h3>${esc(t('CONN_HEAD'))}</h3><div id="ea-conn"></div><p style="margin-top:14px"><a href="${esc(data.log)}" target="_blank" rel="noopener">${esc(t('LOG'))}</a></p></div></div></section>
 <p class="warn">${esc(t('WARN'))}<br>${esc(t('COPYRIGHT'))}</p></div>`;
@@ -164,9 +166,14 @@ async function loadLoxone() {
   $('loxnote').textContent = r.gateway.version === '2' ? t('LOX_V2') : r.gateway.http && !r.gateway.udp ? t('LOX_HTTP') : t('LOX_UDP', r.gateway.port);
   drawValues();
 }
+async function loadTelegram() {
+  const r = await api('telegram'), state = r.ok ? r.state : '';
+  set('tgstate', r.ok ? t('TG_' + state) : problem(r)); $('tgstate').classList.toggle('done', state === 'OK'); $('tglink').hidden = state === 'OLD';
+}
 function fill() {
   $('reset').value = config.reset_minutes; $('grace').value = config.away_minutes;
   $('radio').checked = config.radio.active; $('radiomin').value = config.radio.minutes;
+  for (const n of ['active', 'details', 'faults']) { $('tg-' + n).checked = config.telegram[n]; $('tg-' + n).disabled = n !== 'active' && !config.telegram.active; }
 }
 // Änderungen nacheinander speichern, damit schnelle Klicks sich nicht überholen.
 function change(edit, messageId, message) {
@@ -193,6 +200,7 @@ function sure(b, question) {
 function showTab(name, focus) {
   tab = TABS.includes(name) ? name : 'personen';
   for (const n of TABS) { $('s-' + n).hidden = n !== tab; $('t-' + n).setAttribute('aria-selected', n === tab); $('t-' + n).tabIndex = n === tab ? 0 : -1; }
+  if (tab === 'telegram') loadTelegram();
   if (focus) $('t-' + tab).focus();
 }
 async function refresh() {
@@ -200,6 +208,7 @@ async function refresh() {
   status = r.ok ? r.status : {};
   if (status.error === 'SESSION_ENDED' || status.error === 'NO_SESSION') { const c = await api('config'); if (c.ok) loggedIn = c.logged_in && status.error !== 'SESSION_ENDED'; }
   drawHero(); drawConnection(); drawValues();
+  set('tglast', status.telegram ? t('TG_LAST_' + status.telegram) : '');
 }
 
 root.addEventListener('click', async e => {
@@ -245,6 +254,7 @@ root.addEventListener('keydown', e => {
 root.addEventListener('change', e => {
   const d = e.target.dataset, on = e.target.checked, value = e.target.value.trim();
   if (d.person) { const id = config.persons[d.person].id; change(c => { c.persons.find(p => p.id === id).active = on; }, 'peoplemsg'); }
+  else if (d.tg) change(c => { c.telegram[d.tg] = on; }, 'tgmsg');
   else if (d.active) change(c => { c.kinds[d.active].active = on; }, 'kindsmsg');
   else if (d.new && value) change(c => { c.kinds[d.new].words.push(value); }, 'kindsmsg');
   else if (d.pres) {

@@ -1,3 +1,4 @@
+import collections
 import json
 import os
 import sys
@@ -10,7 +11,7 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "bin"), os.path.join(ROOT, "tests")]
 
-from ea import client, commands, service as service_module, template  # noqa: E402
+from ea import client, commands, service as service_module, telegram, template  # noqa: E402
 from ea.classify import classify  # noqa: E402
 from ea.config import DEFAULTS, ConfigError, Paths, normalize_phone, read_json, validate, write_json  # noqa: E402
 from ea.publisher import Publisher, broker  # noqa: E402
@@ -42,6 +43,17 @@ class FakePublisher:
     def remove(self, name):
         self.values.pop(name, None)
         self.removed.append(name)
+
+
+class FakeTelegram:
+    """Merkt sich die Nachrichten. ok legt fest, ob sie ankommen."""
+
+    def __init__(self):
+        self.sent, self.results, self.ok = [], collections.deque(), True
+
+    def send(self, purpose, text):
+        self.sent.append((purpose, text))
+        self.results.append((purpose, self.ok))
 
 
 class Texts(unittest.TestCase):
@@ -135,13 +147,13 @@ class Base(unittest.TestCase):
         return self.start()
 
     def start(self):
-        self.pub = FakePublisher()
+        self.pub, self.tg = FakePublisher(), FakeTelegram()
         self.pauses = []
 
         def pause(seconds):
             self.pauses.append((seconds, dict(self.pub.values)))
         self.service = service_module.Service(self.paths, self.pub, now=lambda: self.time, sleep=pause,
-                                              mono=lambda: self.time - self.jump)
+                                              mono=lambda: self.time - self.jump, telegram=self.tg)
         self.service.tick()
         return self.service
 
@@ -654,6 +666,200 @@ class Faults(Base):
         self.ready()
         self.step()
         self.assertTrue(all(p.startswith("/api/alarm/v1/dashboard/") for p in self.api.requests))
+
+
+ON = {"active": True}
+
+
+class Telegram(Base):
+    def message(self):
+        self.assertEqual(len(self.tg.sent), 1, self.tg.sent)
+        return self.tg.sent.pop()
+
+    def test_off_by_default(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.api.mode = "500"
+        for _ in range(80):
+            self.step()
+        self.assertEqual((self.tg.sent, self.value("status/verbunden")), ([], "0"))
+
+    def test_alarm_once_without_text_and_address(self):
+        self.ready(MAX, ANNA, telegram=ON)
+        self.assertEqual(self.tg.sent, [])
+        self.api.alarms = [alarm("a", self.time, phones=("+436645550123", "+436645550124", "+436645559999"))]
+        for _ in range(3):
+            self.step()
+        purpose, text = self.message()
+        clock = time.strftime("%H:%M", time.localtime(self.service.engine.last["time"]))
+        self.assertEqual((purpose, text), ("alarm", "🔥 Brandeinsatz für Max und Anna\nFF Musterhausen, " + clock))
+
+    def test_details_only_when_wanted(self):
+        self.ready(telegram=dict(ON, details=True))
+        self.api.alarms = [alarm("a", self.time), alarm("b", self.time, text="", address=None)]
+        self.step()
+        self.assertIn("\nB3 Wohnhausbrand\nHauptstraße 12\n", self.tg.sent[0][1])
+        self.assertEqual(self.tg.sent[1][1].count("\n"), 1, self.tg.sent[1])
+
+    def test_loxone_first(self):
+        self.ready(telegram=ON)
+        seen, send = [], self.tg.send
+        self.tg.send = lambda *a: (seen.append(self.value("max/alarm")), send(*a))
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.assertEqual(seen, ["1"])
+
+    def test_error_does_not_stop_anything(self):
+        self.ready(telegram=ON)
+
+        def broken(*_):
+            raise RuntimeError
+        self.tg.send = broken
+        self.api.alarms = [alarm("a", self.time)]
+        with self.assertLogs("einsatzalarm", "ERROR"):
+            self.step()
+        self.assertEqual(self.value("max/alarm"), "1")
+        self.assertIn("max", read_json(self.paths.status)["current"]["persons"])
+
+    def test_also_when_nobody_is_home(self):
+        write_json(self.paths.finder, {"incoming": {"max/da": {"p": "0"}}})
+        self.ready(dict(MAX, presence={"topic": "max/da", "path": []}), telegram=ON, away_minutes=0)
+        self.step()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("max/alarm_unterwegs")), ("0", "1"))
+        self.assertIn("für Max\nNicht zu Hause: Max\n", self.message()[1])
+
+    def test_kind_switched_off_old_alarm_and_restart(self):
+        self.api.alarms = [alarm("alt", self.time - 3600)]
+        self.ready(telegram=ON)
+        self.api.alarms.append(alarm("p", self.time, text="Probealarm"))
+        self.step()
+        self.assertEqual(self.tg.sent, [])
+        self.api.alarms.append(alarm("a", self.time))
+        self.step()
+        self.message()
+        self.start()
+        self.step()
+        self.assertEqual(self.tg.sent, [])
+
+    def test_switching_on_during_alarm_sends_nothing_old(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time)]
+        self.step()
+        self.call("save", config={"persons": [MAX], "telegram": ON})
+        self.step()
+        self.assertEqual(self.tg.sent, [])
+
+    def test_drill(self):
+        self.ready(telegram=ON)
+        self.call("drill", kind=3, text="x")
+        self.step(1)
+        self.assertTrue(self.message()[1].startswith("🛠 Probealarm: Technischer Einsatz für Max\n"))
+        self.call("drill", kind=5)
+        self.step(1)
+        self.assertTrue(self.message()[1].startswith("🔔 Probealarm für Max\n"))
+
+    def test_fault_and_recovery_once(self):
+        self.ready(telegram=ON)
+        self.api.mode = "500"
+        for _ in range(35):
+            self.step()
+        self.assertEqual(self.tg.sent, [])
+        for _ in range(100):
+            self.step()
+        self.assertIn("nicht erreichbar", self.message()[1])
+        self.start()  # Neustart mitten in der Störung
+        for _ in range(100):
+            self.step()
+        self.assertEqual(self.tg.sent, [])
+        self.api.mode = "ok"
+        for _ in range(60):
+            self.step()
+        self.assertEqual(self.message()[0], "over")
+
+    def test_short_fault_is_not_reported(self):
+        self.ready(telegram=ON)
+        for mode in ("500", "ok") * 3:
+            self.api.mode = mode
+            for _ in range(20 if mode == "500" else 40):
+                self.step()
+        self.assertEqual(self.tg.sent, [])
+
+    def test_fault_that_never_arrived(self):
+        self.ready(telegram=ON)
+        self.api.mode, self.tg.ok = "drop", False
+        for _ in range(100):
+            self.step()
+        self.assertEqual([p for p, _ in self.tg.sent], ["fault"] * 3)  # nach 6, 11 und 16 Minuten
+        self.api.mode, self.tg.ok, self.tg.sent = "ok", True, []
+        for _ in range(60):
+            self.step()
+        self.assertEqual(self.tg.sent, [])
+
+    def test_reasons(self):
+        self.ready(telegram=ON)
+        self.api.session = "x"
+        for _ in range(50):
+            self.step()
+        self.assertIn("neu anmelden", self.message()[1])
+        self.login()
+        self.step()
+        self.assertEqual(self.message()[0], "over")
+        self.pub.connected = False
+        for _ in range(50):
+            self.step()
+        self.assertIn("MQTT", self.message()[1])
+
+    def test_no_fault_without_login_or_when_unwanted(self):
+        self.call("save", config={"persons": [MAX], "telegram": ON})
+        self.start()
+        for _ in range(60):
+            self.step()
+        self.assertEqual(self.tg.sent, [])
+        self.ready(telegram=dict(ON, faults=False))
+        self.api.mode = "500"
+        for _ in range(60):
+            self.step()
+        self.assertEqual(self.tg.sent, [])
+
+    def test_clock_change_is_no_fault(self):
+        self.ready(telegram=ON)
+        for jump in (7200, -7200):
+            self.set_clock(jump)
+            self.step()
+            self.step()
+        self.assertEqual(self.tg.sent, [])
+
+    def test_state_and_sender(self):
+        self.paths.general = os.path.join(self.temp.name, "lb", "config", "system", "general.json")
+        self.paths.telegram = os.path.join(os.path.dirname(self.paths.general), "telegram.json")
+        check = lambda: self.call("telegram")
+        self.assertEqual(check()["state"], "OLD")
+        path = telegram.provider(self.paths)
+        self.assertTrue(path.replace(os.sep, "/").endswith("/lb/sbin/notifyproviders/telegram.pl"))
+        write_json(path, {})
+        self.assertEqual(check()["state"], "SETUP")
+        good = {"ACTIVATE_TELEGRAM": 1, "BOT_TOKEN": "123:GEHEIM", "RECIPIENTS": [{"CHAT_ID": "5"}]}
+        calls, pauses = [], []
+        answers = [False, True, False, False, False, False]
+        sender = telegram.Telegram(self.paths, lambda p, text: (calls.append(text), answers.pop(0))[1], pauses.append)
+        sender._work("alarm", "nicht eingerichtet")
+        self.assertEqual((calls, list(sender.results)), ([], [("alarm", False)]))
+        for part, state in (({}, "OK"), ({"ACTIVATE_TELEGRAM": "true"}, "OK"), ({"ACTIVATE_TELEGRAM": 0}, "SETUP"),
+                            ({"BOT_TOKEN": ""}, "SETUP"), ({"RECIPIENTS": []}, "SETUP"), ({"RECIPIENTS": [None]}, "SETUP")):
+            write_json(self.paths.telegram, dict(good, **part))
+            self.assertEqual(check()["state"], state, part)
+            self.assertNotIn("GEHEIM", json.dumps(check()))
+        write_json(self.paths.telegram, good)
+        sender.results.clear()
+        for purpose in ("alarm", "alarm", "fault"):
+            sender._work(purpose, purpose)
+        self.assertEqual(calls, ["alarm"] * 5 + ["fault"])
+        self.assertEqual([r[1] for r in sender.results], [True, False, False])
+        self.assertEqual(pauses, [telegram.PAUSE] * 3)
+        self.assertFalse(telegram.run_provider(self.paths, "x"))  # Datei ist kein Programm
 
 
 class Commands(Base):

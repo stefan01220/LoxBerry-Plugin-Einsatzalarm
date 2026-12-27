@@ -138,5 +138,22 @@
 "COPYRIGHT": "© 2026 Stefan Regenfelder. Alle Rechte vorbehalten.",
 "ERR_AWAY": "Bitte 0 bis 120 Minuten eintragen.",
 "ERR_RADIO": "Bitte 1 bis 720 Minuten eintragen.",
-"ERR_PRESENCE": "Dieser MQTT-Wert ist ungültig. Platzhalter wie # und + sind nicht erlaubt."
+"ERR_PRESENCE": "Dieser MQTT-Wert ist ungültig. Platzhalter wie # und + sind nicht erlaubt.",
+"TAB_telegram": "Telegram",
+"TG_HEAD": "Auch aufs Handy",
+"TG_TEXT": "Zusätzlich zu Loxone schickt das Plugin eine Telegram-Nachricht an alle Empfänger, die im LoxBerry eingetragen sind. Auch dann, wenn die alarmierte Person unterwegs ist und das Haus still bleibt.",
+"TG_active": "Einsätze per Telegram melden",
+"TG_active_NOTE": "Einsatzart, Person, Feuerwehr und Uhrzeit.",
+"TG_details": "Alarmtext und Adresse mitschicken",
+"TG_details_NOTE": "Sie gehen dann über die Server von Telegram. Frag vorher deine Feuerwehr.",
+"TG_faults": "Störungen melden",
+"TG_faults_NOTE": "Wenn sechs Minuten lang keine Alarme empfangen werden können, und wenn es wieder geht.",
+"TG_BOX": "Telegram im LoxBerry",
+"TG_OK": "Eingerichtet.",
+"TG_SETUP": "Im LoxBerry noch nicht eingerichtet oder ausgeschaltet. Bis dahin wird nichts verschickt.",
+"TG_OLD": "Dein LoxBerry kann noch kein Telegram. Dafür ist ein Update des LoxBerry nötig.",
+"TG_LINK": "Telegram-Einstellungen des LoxBerry öffnen",
+"TG_TRY": "Zum Ausprobieren oben einen Probealarm auslösen. Achtung, er geht auch an Loxone.",
+"TG_LAST_OK": "Die letzte Nachricht wurde zugestellt.",
+"TG_LAST_FAILED": "Die letzte Nachricht konnte nicht zugestellt werden."
 }

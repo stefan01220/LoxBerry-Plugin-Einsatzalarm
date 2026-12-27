@@ -8,6 +8,7 @@ from . import client as api
 from . import template
 from .presence import candidates
 from .classify import classify
+from .telegram import state as telegram_state
 from .config import ConfigError, load, read_json, validate, write_json
 
 
@@ -78,6 +79,10 @@ def _presence(paths, data):
     return {"candidates": candidates(paths.finder)}
 
 
+def _telegram(paths, data):
+    return {"state": telegram_state(paths)}
+
+
 def _loxone(paths, data):
     language = "en" if data.get("lang") == "en" else "de"
     config = load(paths)
@@ -89,7 +94,7 @@ def _loxone(paths, data):
 
 COMMANDS = {"config": _config, "status": _status, "save": _save, "classify": _classify, "login": _login,
             "logout": _logout, "drill": _drill, "loxone": _loxone,
-            "radio": _radio, "presence": _presence}
+            "radio": _radio, "presence": _presence, "telegram": _telegram}
 
 
 def run(name, data, paths):

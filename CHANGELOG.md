@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.3.0
+- Einsätze zusätzlich per Telegram melden, über die Telegram-Einstellungen des LoxBerry. Anfangs ausgeschaltet
+- Alarmtext und Adresse gehen nur mit, wenn du es einschaltest
+- Auch Störungen werden gemeldet: wenn sechs Minuten lang keine Alarme empfangen werden können, und wenn es wieder geht
+
 ## 0.2.3
 - „Unterwegs“ gilt nach 24 Stunden ohne neuen Anwesenheitswert als unbekannt, der Alarm löst dann aus. So bleibt das Haus nicht still, wenn die Anwesenheit ausgefallen ist
 - Bei längeren Reisen die Person im Plugin ausschalten
