@@ -30,7 +30,8 @@ root.innerHTML = `<div class="hero" id="ea-hero"><canvas id="ea-fire-canvas" ari
 <div class="tabs"><div class="w" role="tablist" aria-label="${esc(t('TABS'))}">${TABS.map(n => `<button type="button" role="tab" data-role="none" id="ea-t-${n}" aria-controls="ea-s-${n}" data-tab="${n}">${esc(t('TAB_' + n))}</button>`).join('')}</div></div>
 <div class="w main">
 <section role="tabpanel" id="ea-s-personen" aria-labelledby="ea-t-personen">${head('PEOPLE_HEAD', 'PEOPLE_TEXT')}<div class="two"><div><div id="ea-people"></div><p class="msg" id="ea-peoplemsg" role="status"></p></div>
-<div><form class="box" id="ea-addform" data-ajax="false"><h3>${esc(t('PERSON_ADD'))}</h3>${field('phone', 'PHONE', 'inputmode="tel" placeholder="+43 664 5550 199"')}${field('name', 'NAME', 'placeholder="Max" maxlength="40"')}<div class="acts"><button class="go" data-role="none">${esc(t('ADD'))}</button></div><p class="msg" id="ea-addmsg" role="status"></p><p class="note">${esc(t('PHONE_NOTE'))}</p></form><div class="box"><h3>${esc(t('PRES_HEAD'))}</h3><p class="note">${esc(t('PRES_TEXT'))}</p>${field('grace', 'PRES_GRACE', 'inputmode="numeric"')}<p class="note">${esc(t('PRES_GRACE_NOTE'))}</p><p class="msg" id="ea-gracemsg" role="status"></p></div></div></div></section>
+<div><form class="box" id="ea-addform" data-ajax="false"><h3>${esc(t('PERSON_ADD'))}</h3>${field('phone', 'PHONE', 'inputmode="tel" placeholder="+43 664 5550 199"')}${field('name', 'NAME', 'placeholder="Max" maxlength="40"')}<div class="acts"><button class="go" data-role="none">${esc(t('ADD'))}</button></div><p class="msg" id="ea-addmsg" role="status"></p><p class="note">${esc(t('PHONE_NOTE'))}</p></form><div class="box"><h3>${esc(t('PRES_HEAD'))}</h3><p class="note">${esc(t('PRES_TEXT'))}</p>${field('grace', 'PRES_GRACE', 'inputmode="numeric"')}<p class="note">${esc(t('PRES_GRACE_NOTE'))}</p><p class="msg" id="ea-gracemsg" role="status"></p></div>
+<div class="box"><h3>${esc(t('UNLISTED_HEAD'))}</h3><p class="note">${esc(t('UNLISTED_TEXT'))}</p><div class="line"><label for="ea-unlisted">${esc(t('UNLISTED_ACTIVE'))}<small>${esc(t('UNLISTED_NOTE'))}</small></label><input class="sw" type="checkbox" id="ea-unlisted" data-role="none"></div><p class="msg" id="ea-unlistedmsg" role="status"></p></div></div></div></section>
 <section role="tabpanel" id="ea-s-arten" aria-labelledby="ea-t-arten">${head('KINDS_HEAD', 'KINDS_TEXT')}<div class="two"><div><div id="ea-kinds"></div><p class="msg" id="ea-kindsmsg" role="status"></p></div>
 <div><div class="box"><h3>${esc(t('TRY_HEAD'))}</h3>${field('try', 'TRY_LABEL', `value="${esc(t('TRY_EXAMPLE'))}"`)}<div class="res" id="ea-res" role="status"></div><p class="note" id="ea-why"></p></div>
 <div class="box"><h3>${esc(t('RESET_HEAD'))}</h3><p class="note">${esc(t('RESET_TEXT'))}</p>${field('reset', 'RESET_LABEL', 'inputmode="numeric"')}<p class="msg" id="ea-resetmsg" role="status"></p></div>
@@ -102,8 +103,8 @@ function drawHero() {
   else if (a) {
     const names = people.filter(p => p.id in a.persons).map(p => p.name);
     mode = 'on'; title = kindName(a.kind); line = [a.text, a.address].filter(x => x && x !== '-').join(', ');
-    if (names.length) top = t('ALERTED', top, names.length > 1 ? names.slice(0, -1).join(', ') + t('AND') + names[names.length - 1] : names[0]);
-    facts = a.drill ? t('DRILL_NOTE') : t('SINCE', when(a.time));
+    if (names.length && !a.unlisted) top = t('ALERTED', top, names.length > 1 ? names.slice(0, -1).join(', ') + t('AND') + names[names.length - 1] : names[0]);
+    facts = a.drill ? t('DRILL_NOTE') : t(a.unlisted ? 'SINCE_UNLISTED' : 'SINCE', when(a.time));
   } else if (!status.mqtt) { mode = 'fault'; title = t('FAULT'); line = t('FAULT_MQTT'); }
   else if (status.error === 'SESSION_ENDED') { mode = 'fault'; title = t('FAULT'); line = t('FAULT_SESSION'); }
   else if (status.error === 'CONFIG') { mode = 'fault'; title = t('FAULT_CONFIG_HEAD'); line = t('FAULT_CONFIG'); }
@@ -171,7 +172,7 @@ async function loadTelegram() {
   set('tgstate', r.ok ? t('TG_' + state) : problem(r)); $('tgstate').classList.toggle('done', state === 'OK'); $('tglink').hidden = state === 'OLD';
 }
 function fill() {
-  $('reset').value = config.reset_minutes; $('grace').value = config.away_minutes;
+  $('reset').value = config.reset_minutes; $('grace').value = config.away_minutes; $('unlisted').checked = config.unlisted;
   $('radio').checked = config.radio.active; $('radiomin').value = config.radio.minutes;
   for (const n of ['active', 'details', 'faults']) { $('tg-' + n).checked = config.telegram[n]; $('tg-' + n).disabled = n !== 'active' && !config.telegram.active; }
 }
@@ -263,6 +264,7 @@ root.addEventListener('change', e => {
     else change(c => { const s = value && JSON.parse(value); c.persons.find(p => p.id === d.pres).presence = s ? {topic: s[0], path: s[1]} : null; }, 'peoplemsg');
   }
   else if (e.target === $('grace')) change(c => { c.away_minutes = value; }, 'gracemsg');
+  else if (e.target === $('unlisted')) change(c => { c.unlisted = on; }, 'unlistedmsg');
   else if (e.target === $('radio')) change(c => { c.radio.active = on; }, 'radiomsg');
   else if (e.target === $('radiomin')) change(c => { c.radio.minutes = value; }, 'radiomsg');
   else if (e.target === $('reset')) change(c => { c.reset_minutes = value; }, 'resetmsg');

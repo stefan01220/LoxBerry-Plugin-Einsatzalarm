@@ -4,7 +4,7 @@ Wird Max von seiner Feuerwehr über BlaulichtSMS alarmiert, weiß es das Haus: L
 
 > **Komfortfunktion, kein Ersatz für SMS, Pager oder Sirene.** Kein Produkt von BlaulichtSMS.
 
-**Stand 0.3.0:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
+**Stand 0.4.0:** Entwicklungsversion. Geprüft mit einer nachgestellten BlaulichtSMS-Schnittstelle, noch nicht mit der echten.
 
 ## Voraussetzungen
 - LoxBerry ab Version 3 mit eingerichtetem MQTT Gateway
@@ -69,6 +69,7 @@ Ist „Funk einschalten“ aktiv, geht `einsatz/funk` bei einem Alarm für die e
 ## Verhalten
 - Abfrage alle 10 Sekunden. Bittet der Server um eine Pause, hält sich das Plugin daran.
 - Ohne passendes Stichwort kommt der Alarm als „Sonstiger Einsatz“.
+- Bei manchen Alarmen schickt BlaulichtSMS keine Empfängerliste mit. Anfangs meldet das Plugin sie nicht. Unter „Personen“ kannst du „Trotzdem melden“ einschalten, dann gelten sie für alle eingeschalteten Personen.
 - Probealarme zählen nur, wenn das Wort am Textanfang steht. Sie sind anfangs ausgeschaltet.
 - Alarme, die beim Start älter als 10 Minuten sind, lösen nichts aus. Für das Alter zählt die Uhr von BlaulichtSMS, falls die des LoxBerry falsch geht.
 - Lehnt BlaulichtSMS die Sitzung ab, steht `verbunden` auf 0. Das Plugin versucht es alle 5 Minuten weiter, meist musst du dich aber neu anmelden.

@@ -862,6 +862,91 @@ class Telegram(Base):
         self.assertFalse(telegram.run_provider(self.paths, "x"))  # Datei ist kein Programm
 
 
+class Unlisted(Base):
+    """Alarme, bei denen BlaulichtSMS keine Empfänger mitschickt."""
+
+    def test_silent_by_default(self):
+        self.ready(telegram=ON)
+        self.api.alarms = [alarm("a", self.time, phones=())]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("einsatz/text"), self.tg.sent), ("0", "-", []))
+
+    def test_alerts_every_active_person_once(self):
+        self.ready(MAX, ANNA, dict(MAX, name="Eva", phone="06645550125", active=False), unlisted=True)
+        self.api.alarms = [alarm("a", self.time, phones=())]
+        self.step()
+        self.step()
+        self.assertEqual([self.value(p + "/alarm") for p in ("max", "anna", "eva")], ["1", "1", "0"])
+        self.assertEqual((self.value("einsatz/art"), self.value("max/antwort"), self.pauses), ("2", "0", []))
+
+    def test_missing_and_empty_list_are_the_same(self):
+        for recipients in (None, "fehlt"):
+            with self.subTest(recipients):
+                self.ready(unlisted=True)
+                entry = dict(alarm(str(recipients), self.time), recipients=recipients)
+                if recipients == "fehlt":
+                    del entry["recipients"]
+                self.api.alarms = [entry]
+                self.step()
+                self.assertEqual(self.value("max/alarm"), "1")
+                self.call("drill", stop=True)
+                self.step()
+
+    def test_alarm_for_others_stays_silent(self):
+        self.ready(unlisted=True)
+        self.api.alarms = [alarm("a", self.time, phones=("+436645559999",))]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("einsatz/text")), ("0", "-"))
+
+    def test_list_that_comes_later_does_not_trigger_again(self):
+        self.ready(unlisted=True)
+        when = self.time
+        self.api.alarms = [alarm("a", when, phones=())]
+        self.step()
+        self.api.alarms = [alarm("a", when, answer="yes")]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("max/antwort"), self.pauses), ("1", "1", []))
+
+    def test_answer_stays_when_the_list_disappears(self):
+        self.ready(unlisted=True)
+        when = self.time
+        self.api.alarms = [alarm("a", when, answer="yes")]
+        self.step()
+        self.api.alarms = [alarm("a", when, phones=())]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("max/antwort"), self.pauses), ("1", "1", []))
+
+    def test_switching_on_does_not_trigger_old_alarm(self):
+        self.ready()
+        self.api.alarms = [alarm("a", self.time, phones=())]
+        self.step()
+        self.time += 20 * 60
+        self.call("save", config={"persons": [MAX], "unlisted": True})
+        self.step()
+        self.assertEqual(self.value("max/alarm"), "0")
+
+    def test_away_and_drill_text_count_as_usual(self):
+        write_json(self.paths.finder, {"incoming": {"max/da": {"p": "0"}}})
+        self.ready(dict(MAX, presence={"topic": "max/da", "path": []}), unlisted=True, away_minutes=0)
+        self.api.alarms = [alarm("p", self.time, phones=(), text="Probealarm")]
+        self.step()
+        self.assertEqual(self.value("max/alarm_unterwegs"), "0")
+        self.api.alarms = [alarm("a", self.time, phones=())]
+        self.step()
+        self.assertEqual((self.value("max/alarm"), self.value("max/alarm_unterwegs")), ("0", "1"))
+
+    def test_telegram_does_not_claim_a_person_was_alerted(self):
+        self.ready(telegram=ON, unlisted=True)
+        self.api.alarms = [alarm("a", self.time, phones=())]
+        self.step()
+        self.assertEqual([t.split("\n")[:2] for _, t in self.tg.sent], [["🔥 Brandeinsatz", "Ohne Empfängerliste"]])
+        self.assertTrue(read_json(self.paths.status)["current"]["unlisted"])
+
+    def test_setting_is_strictly_yes_or_no(self):
+        self.assertIs(validate({})["unlisted"], False)
+        self.assertIs(validate({"unlisted": 1})["unlisted"], True)
+
+
 class Commands(Base):
     def test_login_errors(self):
         call = lambda **k: self.call("login", **dict(dict(customer="123456", username="u", password="falsch"), **k))["error"]

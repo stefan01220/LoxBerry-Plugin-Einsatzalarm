@@ -15,14 +15,14 @@ PAUSE = 15
 TIMEOUT = 150  # der LoxBerry wartet je Empfänger bis zu zehn Sekunden
 SIGNS = {1: "🚨", 2: "🔥", 3: "🛠", 4: "☣️", 5: "🔔"}
 TEXTS = {
-    "de": {"alarm": "%s für %s", "and": " und ", "away": "Nicht zu Hause: %s", "drill": "Probealarm: %s",
+    "de": {"alarm": "%s für %s", "and": " und ", "away": "Nicht zu Hause: %s", "unlisted": "Ohne Empfängerliste", "drill": "Probealarm: %s",
            "fault": "⚠️ Einsatzalarm: Seit einigen Minuten können keine Alarme empfangen werden.",
            "SESSION_ENDED": "BlaulichtSMS hat die Anmeldung beendet. Bitte im Plugin neu anmelden.",
            "CONFIG": "Die Einstellungen des Plugins sind beschädigt.",
            "MQTT": "Der MQTT-Broker ist nicht erreichbar, Loxone bekommt keine Alarme.",
            "API": "BlaulichtSMS ist nicht erreichbar.",
            "over": "✅ Einsatzalarm: Alarme können wieder empfangen werden."},
-    "en": {"alarm": "%s for %s", "and": " and ", "away": "Not at home: %s", "drill": "Drill: %s",
+    "en": {"alarm": "%s for %s", "and": " and ", "away": "Not at home: %s", "unlisted": "Without a list of recipients", "drill": "Drill: %s",
            "fault": "⚠️ Einsatzalarm: no alarms can be received for several minutes.",
            "SESSION_ENDED": "BlaulichtSMS has ended the session. Please log in again in the plugin.",
            "CONFIG": "The settings of the plugin are damaged.",
@@ -60,7 +60,10 @@ def alarm_text(item, config, kind_names, department, language):
     title = kind_names[item["kind"]]
     if item["drill"] and item["kind"] != KIND_DRILL:
         title = texts["drill"] % title
-    lines = [SIGNS[item["kind"]] + " " + texts["alarm"] % (title, _join([names.get(p, p) for p in item["persons"]], texts))]
+    if item.get("unlisted"):
+        lines = [SIGNS[item["kind"]] + " " + title, texts["unlisted"]]  # nicht behaupten, wer alarmiert wurde
+    else:
+        lines = [SIGNS[item["kind"]] + " " + texts["alarm"] % (title, _join([names.get(p, p) for p in item["persons"]], texts))]
     if config["telegram"]["details"]:
         lines += [t for t in (item["text"], item["address"]) if t != EMPTY]
     if item["away"]:

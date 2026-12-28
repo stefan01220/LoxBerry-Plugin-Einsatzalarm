@@ -39,7 +39,7 @@ class Page(BaseHTTPRequestHandler):
             with open(os.path.join(ROOT, "webfrontend", "htmlauth", name), "rb") as handle:
                 return self.send(handle.read(), "text/javascript" if name == "app.js" else "text/css")
         if name == "alarm":
-            api.alarms = [alarm("neu%d" % time.time(), time.time())]
+            api.alarms = [alarm("neu%d" % time.time(), time.time(), **({"phones": ()} if url.query == "ohne" else {}))]
             return self.send(b"ok", "text/plain")
         query = parse_qs(url.query)
         lang = "en" if "en" in query.get("lang", []) else "de"

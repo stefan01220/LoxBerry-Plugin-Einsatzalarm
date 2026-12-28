@@ -13,6 +13,7 @@ DEFAULTS = {
     "persons": [],
     "reset_minutes": 60,
     "away_minutes": 10,
+    "unlisted": False,  # Alarme ohne Empfängerliste melden
     "radio": {"active": False, "minutes": 10},
     "telegram": {"active": False, "details": False, "faults": True},
     "kinds": {
@@ -85,6 +86,7 @@ def validate(raw):
     result["reset_minutes"] = _number(raw.get("reset_minutes", 60), 5, 720, "ERR_RESET")
 
     result["away_minutes"] = _number(raw.get("away_minutes", 10), 0, 120, "ERR_AWAY")
+    result["unlisted"] = bool(raw.get("unlisted", False))
     radio = raw.get("radio") if isinstance(raw.get("radio"), dict) else {}
     result["radio"] = {"active": bool(radio.get("active", False)),
                        "minutes": _number(radio.get("minutes", 10), 1, 720, "ERR_RADIO")}

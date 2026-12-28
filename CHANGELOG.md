@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.4.0
+- Alarme ohne Empfängerliste lassen sich melden, auf Wunsch und anfangs ausgeschaltet. Sie gelten dann für alle eingeschalteten Personen
+
 ## 0.3.0
 - Einsätze zusätzlich per Telegram melden, über die Telegram-Einstellungen des LoxBerry. Anfangs ausgeschaltet
 - Alarmtext und Adresse gehen nur mit, wenn du es einschaltest

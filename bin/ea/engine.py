@@ -80,14 +80,16 @@ class Engine:
         for person in alarm.get("recipients") or []:
             if isinstance(person, dict) and person.get("msisdn"):
                 numbers[normalize_phone(person["msisdn"])] = ANSWERS.get(person.get("participation"), 0)
+        # Ohne Empfängerliste ist unbekannt, wer alarmiert wurde. Auf Wunsch zählt der Alarm dann für alle.
+        unlisted = self.config["unlisted"] and not alarm.get("recipients")
         mine = {}
         for person in self.config["persons"]:
             number = normalize_phone(person["phone"])
-            if person["active"] and number in numbers:
-                mine[person["id"]] = numbers[number]
+            if person["active"] and (unlisted or number in numbers):
+                mine[person["id"]] = numbers.get(number, 0)
 
         entry = next((a for a in self.active if a["id"] == key), None)
-        if entry:
+        if entry and not unlisted:
             for group in (entry["persons"], entry.get("away", {})):
                 for pid in group:
                     group[pid] = mine.get(pid, group[pid])
@@ -105,7 +107,7 @@ class Engine:
         # Erst wenn alles lesbar war, gilt der Alarm als erledigt.
         self.handled[key] = {"t": when, "p": known + new}
         limit = START_MAX_AGE if first else max(START_MAX_AGE, self.config["reset_minutes"] * 60)
-        info = {"kind": kind, "text": text or EMPTY, "address": address or EMPTY, "time": when}
+        info = {"kind": kind, "text": text or EMPTY, "address": address or EMPTY, "time": when, "unlisted": unlisted}
         if not self.last or when >= self.last["time"]:
             self.last = info
         if now - when > limit or not self.config["kinds"][str(kind)]["active"]:
